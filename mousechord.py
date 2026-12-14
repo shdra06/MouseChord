@@ -257,19 +257,23 @@ class Editor:
         inputs = box(right)
         inputs.pack(fill="x")
         inputs.columnconfigure(0, weight=1)
+        inputs.columnconfigure(1, weight=0)
         for j,(name, options) in enumerate((("Button", BUTTONS+WHEEL), ("Shortcut", None),
                                             ("Trigger", MODES), ("Detail", ()), ("App", None),
                                             ("Preset", tuple(PRESETS)), ("Playback", tuple(SPEEDS)))):
             row = box(inputs)
             self.rows[name] = row
-            row.grid(row=j, column=0, sticky="ew", pady=3)
-            caption = label(row, name, -13, color=MUTED, anchor="w", width=10)
+            if name == "Detail":
+                row.grid(row=2, column=1, padx=(6,0), sticky="ew", pady=3)
+            else:
+                row.grid(row=j, column=0, columnspan=2, sticky="ew", pady=3)
+            caption = label(row, name, -13, color=MUTED, anchor="w", width=5 if name == "Detail" else 10)
             caption.pack(side="left")
             var = tk.StringVar()
             if options is None:
                 widget = ttk.Entry(row, textvariable=var, width=16)
             else:
-                widget = ttk.Combobox(row, values=options, textvariable=var, state="readonly", width=16)
+                widget = ttk.Combobox(row, values=options, textvariable=var, state="readonly", width=10 if name == "Detail" else 16)
             widget.pack(side="left", fill="x", expand=True)
             self.fields[name] = (var, widget, caption)
             if name in ("Button", "Trigger"):
@@ -304,8 +308,11 @@ class Editor:
                 if row.winfo_manager() == "grid":
                     row.grid_configure(pady=1 if compact else 3)
             self.hint.pack_configure(pady=1 if compact else 6)
-            self.hint.configure(height=1 if compact else 2)
+            if hasattr(self, "tip"):
+                self.hint.configure(height=1 if compact else 2,
+                                    text=self.tip.splitlines()[0] if compact else self.tip)
             self.steps.configure(pady=3 if compact else 8)
+            self.steps.master.configure(pady=7 if compact else 16)
 
     def edited(self, event):
         if self.steps.edit_modified():
@@ -386,6 +393,8 @@ class Editor:
                 self.rows[name].grid(pady=1 if self.compact else 3)
             else:
                 self.rows[name].grid_remove()
+        if not kb and not wheel:
+            self.rows["Trigger"].grid_configure(columnspan=1 if mode in ("Gesture","Chord") else 2)
         for selected, tab in self.tabs.items():
             tab.configure(bg="white" if selected == source else BG,
                           fg=TEAL if selected == source else MUTED)
@@ -405,7 +414,8 @@ class Editor:
         text += ("\nModifiers: ctrl, shift, alt, win. Join with +." if mixed else
                  "\nApp: * for all, or a name like chrome.exe." if not kb else
                  "\nRelease modifiers for shortcut playback.")
-        self.hint.configure(text="One action per wheel event." if wheel else text)
+        self.tip = "One action per wheel event." if wheel else text
+        self.hint.configure(text=self.tip.splitlines()[0] if self.compact else self.tip)
 
     def script(self, value):
         speed = "Recorded"
