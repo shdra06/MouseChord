@@ -1,0 +1,102 @@
+import unittest
+from engine import Engine, DEFAULT, parse, compile_rules, PRESETS
+
+
+class InputTests(unittest.TestCase):
+    def setUp(self):
+        self.log = []
+        self.e = Engine(DEFAULT, self.log.append)
+
+    def tap(self, button, at):
+        self.assertTrue(self.e.event(button, True, at))
+        self.assertTrue(self.e.event(button, False, at+10))
+
+    def test_instant_switch(self):
+        self.tap("Back", 0)
+        self.assertEqual(self.log, [parse("switch")])
+
+    def test_hold_consumes_tap(self):
+        self.e.event("Back", True, 0)
+        self.e.tick(479)
+        self.assertFalse(self.log)
+        self.e.tick(480)
+        self.e.event("Back", False, 1300)
+        self.assertEqual(self.log, [parse("keys win+tab")])
+
+    def test_single(self):
+        self.tap("Forward", 0)
+        self.e.tick(269)
+        self.assertFalse(self.log)
+        self.e.tick(270)
+        self.assertEqual(self.log, [parse("keys browserforward")])
+
+    def test_double(self):
+        self.tap("Forward", 0)
+        self.tap("Forward", 80)
+        self.e.tick(400)
+        self.assertEqual(self.log, [parse("keys play")])
+
+    def test_triple(self):
+        for t in (0, 90, 180):
+            self.tap("Forward", t)
+        self.e.tick(900)
+        self.assertEqual(self.log, [parse("keys mute")])
+
+    def test_wheel_chord(self):
+        self.e.event("Forward", True, 0)
+        for t in (50, 100):
+            self.assertTrue(self.e.event("WheelUp", True, t))
+        self.e.event("Forward", False, 200)
+        self.e.tick(900)
+        self.assertEqual(self.log, [parse("keys volumeup")]*2)
+
+    def test_direction(self):
+        self.e.event("Forward", True, 0, 300, 300)
+        self.e.move(300, 290)
+        self.e.move(300, 200)
+        self.e.move(300, 100)
+        self.e.event("Forward", False, 600)
+        self.assertEqual(self.log, [parse("light 10")])
+
+    def test_unmapped(self):
+        self.assertFalse(self.e.event("Left", True, 0))
+        self.assertFalse(self.e.event("Left", False, 10))
+
+    def test_cancel(self):
+        self.tap("Forward", 0)
+        self.e.event("Back", True, 25)
+        self.e.cancel()
+        self.assertTrue(self.e.event("Back", False, 30))
+        self.e.tick(1200)
+        self.assertFalse(self.log)
+
+    def test_profile_and_repeat(self):
+        cfg = dict(DEFAULT, rules=DEFAULT["rules"] + [
+            ["editor.exe", "Back", "Repeat", "keys ctrl+z"]])
+        e = Engine(cfg, self.log.append)
+        e.event("Back", True, 0, app="EDITOR.EXE")
+        e.tick(480)
+        e.tick(510)
+        e.tick(620)
+        e.event("Back", False, 630)
+        e.tick(800)
+        self.assertEqual(self.log, [parse("keys ctrl+z")]*2)
+
+    def test_reverse_release(self):
+        e = Engine(dict(DEFAULT, rules=[["*", "Back", "Chord Left", "keys ctrl+c"]]),
+                   self.log.append)
+        for b, state, t in [("Back", True, 0), ("Left", True, 10),
+                            ("Back", False, 20), ("Left", False, 30)]:
+            self.assertTrue(e.event(b, state, t))
+        self.assertEqual(self.log, [parse("keys ctrl+c")])
+
+    def test_invalid(self):
+        for line in ("wait -1", "keys bad", "click X", "light 101", ""):
+            with self.assertRaises(ValueError):
+                parse(line)
+        with self.assertRaises(ValueError):
+            compile_rules(dict(DEFAULT, rules=DEFAULT["rules"]*2))
+
+    def test_presets(self):
+        for script in PRESETS.values():
+            self.assertTrue(parse(script))
