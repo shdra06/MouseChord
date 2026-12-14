@@ -5,7 +5,7 @@ import re
 BUTTONS = ("Back", "Forward", "Middle", "Left", "Right")
 WHEEL = ("WheelUp", "WheelDown", "WheelLeft", "WheelRight")
 TAPS = ("Tap", "Double", "Triple")
-MODES = (*TAPS, "Hold", "Repeat", "Chord", "Gesture")
+MODES = (*TAPS, "Hold", "Repeat", "Chord", "Gesture", "Instant")
 PRESETS = {
     "Switch apps": "switch",
     "Switch + guarded Enter": "confirm",
@@ -18,6 +18,9 @@ PRESETS = {
     "Copy": "keys ctrl+c", "Paste": "keys ctrl+v", "Undo": "keys ctrl+z",
     "New tab": "keys ctrl+t", "Reopen tab": "keys ctrl+shift+t",
     "Close tab": "keys ctrl+w", "Next tab": "keys ctrl+tab",
+    "Previous tab": "keys ctrl+shift+tab",
+    "Snap left": "keys win+left", "Snap right": "keys win+right",
+    "Zoom in": "keys ctrl+plus", "Zoom out": "keys ctrl+minus",
     "Back in browser": "keys browserback", "Forward in browser": "keys browserforward",
     "Volume up": "keys volumeup", "Volume down": "keys volumedown",
     "Mute": "keys mute", "Play / pause": "keys play",
@@ -79,7 +82,49 @@ def parse(script):
     return steps
 
 
+MODS = {"alt": 1, "ctrl": 2, "shift": 4, "win": 8}
+PANIC = (3, VK["f8"])
+
+
+def shortcut(value):
+    parts = value.strip().lower().split("+")
+    mods = parts[:-1]
+    if (not mods or len(set(mods)) != len(mods) or
+            any(m not in MODS for m in mods) or
+            parts[-1] not in VK or parts[-1] in MODS or parts[-1] == "f12"):
+        raise ValueError("Use a modifier and one key, e.g. ctrl+shift+j (F12 reserved).")
+    pair = (sum(MODS[m] for m in mods), VK[parts[-1]])
+    if pair in (PANIC, (1, 9), (3, 46)):
+        raise ValueError("Reserved shortcut")
+    return pair
+
+
+def keyboard_rules(config):
+    result = {}
+    for app, button, mode, script in config["rules"]:
+        if button.startswith("Key "):
+            pair = shortcut(button[4:])
+            if app != "*" or mode != "Tap":
+                raise ValueError("Keyboard triggers are global and use Tap.")
+            if pair in result:
+                raise ValueError("Duplicate keyboard shortcut")
+            result[pair] = parse(script)
+    # Avoid sending output back into a registered trigger.
+    for _, _, _, script in config["rules"]:
+        for command, arg in parse(script):
+            if command == "keys":
+                mask = 0
+                for code in arg:
+                    for name, bit in MODS.items():
+                        if code == VK[name]:
+                            mask |= bit
+                    if (mask, code) in result or (mask, code) == PANIC:
+                        raise ValueError("An output would trigger a registered shortcut.")
+    return result
+
+
 def compile_rules(config):
+    keyboard_rules(config)
     for key, lo, hi in (("gap", 100, 900), ("hold", 150, 3000),
                         ("step", 12, 300), ("rate", 60, 2000)):
         if not lo <= config[key] <= hi:
@@ -88,17 +133,26 @@ def compile_rules(config):
     for app, button, mode, script in config["rules"]:
         if app != "*" and not re.fullmatch(r'[^/\\*?]+\.exe', app.lower()):
             raise ValueError("Use * or a process name such as chrome.exe")
-        if button not in BUTTONS + WHEEL:
+        if button.startswith("Key "):
+            continue
+        parts = button.split("+")
+        base = parts[-1]
+        if (any(key not in MODS for key in parts[:-1]) or
+                parts[:-1] != [key for key in MODS if key in parts[:-1]]):
+            raise ValueError("Invalid modifiers")
+        if base not in BUTTONS + WHEEL:
             raise ValueError("Unknown button")
-        if button in WHEEL and mode != "Tap":
+        if base in WHEEL and mode != "Tap":
             raise ValueError("For wheel inputs choose Tap or use a button + wheel chord.")
-        if mode not in MODES[:5] and not re.fullmatch("Gesture [UDLR]{1,12}", mode):
-            if mode not in ["Chord " + x for x in BUTTONS + WHEEL if x != button]:
+        if mode != "Instant" and mode not in MODES[:5] and not re.fullmatch("Gesture [UDLR]{1,12}", mode):
+            if mode not in ["Chord " + x for x in BUTTONS + WHEEL if x != base]:
                 raise ValueError("Choose a second button or enter a path like URD.")
         rules = profiles.setdefault(app.lower(), {}).setdefault(button, {})
         if mode in rules:
             raise ValueError("Duplicate binding")
         rules[mode] = parse(script)
+        if "Instant" in rules and len(rules) != 1:
+            raise ValueError("Instant fires on press. Remove other triggers for this button first.")
         if "Repeat" in rules and "Hold" in rules:
             raise ValueError("Choose Hold or Repeat per button, not both.")
     return profiles
@@ -166,7 +220,7 @@ class Engine:
                 p.path += d
             p.x, p.y = x, y
 
-    def event(self, b, pressed, now, x=0, y=0, app="*"):
+    def event(self, b, pressed, now, x=0, y=0, app="*", mods=""):
         self.tick(now)
         if not pressed:
             if b in self.swallowed:
@@ -199,12 +253,20 @@ class Engine:
                     self.swallowed.add(b)
                 self.send(action)
                 return True
-        rules = self.profiles.get(app.lower(), {}).get(b, self.profiles.get("*", {}).get(b))
+        local = self.profiles.get(app.lower(), {})
+        glob = self.profiles.get("*", {})
+        key = mods + "+" + b if mods else b
+        rules = local.get(key) or glob.get(key)
+        if not rules and mods:
+            rules = local.get(b) or glob.get(b)
         if b in self.pending and self.pending[b][2] is not rules:
             del self.pending[b]
         if not rules:
             return False
-        if b in WHEEL:
+        if "Instant" in rules:
+            self.swallowed.add(b)
+            self.send(rules["Instant"])
+        elif b in WHEEL:
             self.send(rules["Tap"])
         else:
             self.down[b] = Press(rules, x, y, now+self.c["hold"])
