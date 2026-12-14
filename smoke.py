@@ -13,8 +13,56 @@ from recorder import record
 
 def main():
     root = tk.Tk()
+    failures = []
+    root.report_callback_exception = lambda kind, exc, tb: failures.append(str(exc))
     editor = Editor(root, check=True)
     root.update()
+    for size in ("960x632", "1170x810"):
+        root.geometry(size)
+        root.update()
+        device = editor.device
+        assert len(device.points) == 9, device.points
+        for key, (x, y) in device.points.items():
+            device.event_generate("<Button-1>", x=int(x), y=int(y))
+            root.update()
+            assert editor.val("Button") == key, (key, editor.val("Button"))
+            assert device.target == key
+        for name in ("Left", "Middle", "Right", "Back", "Forward"):
+            coords = device.bbox("face"+name)
+            x, y, x2, y2 = coords
+            device.event_generate("<Button-1>", x=(x+x2)//2, y=(y+y2)//2)
+            root.update()
+            assert device.target == name, (name, device.target)
+        editor.source("Mixed")
+        editor.set("Trigger", "Gesture")
+        editor.adapt()
+        root.update()
+        print("Editor check", size, "map", device.winfo_width(), device.winfo_height(),
+              "macro height", editor.steps.winfo_height())
+        assert editor.steps.winfo_height() >= 26
+        editor.source("Keyboard")
+        root.update()
+        assert editor.device.target is None
+        editor.choose_button("Back")
+        root.update()
+    assert not failures, failures
+    editor.hide()
+    root.update()
+    assert root.state() != "withdrawn", "Missing tray must keep editor reachable"
+    with patch("desktop.notify", return_value=True):
+        import desktop
+        editor.tray = desktop.Tray()
+        editor.hide()
+        root.update()
+        assert root.state() == "withdrawn"
+        assert desktop.show_existing()
+        root.update()
+        editor.tray_event(editor.tray.commands.get(timeout=2))
+        root.update()
+        assert root.state() == "normal"
+        editor.tray.close()
+        editor.tray = None
+    print("Visual editor and tray recovery OK")
     editor.layouts()
     root.update()
     for w in root.winfo_children():

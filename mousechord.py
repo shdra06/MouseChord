@@ -11,12 +11,14 @@ from tkinter import ttk, messagebox, filedialog
 from engine import (BUTTONS, DEFAULT, MODES, MODS, SPEEDS, WHEEL,
                     compile_rules, parse)
 import winio
+import desktop
+from device import DeviceMap, MINT, PANEL, pill
 from recorder import record
 from templates import ACTIONS as PRESETS, GROUPS, LAYOUTS
 
 HOME = Path(os.environ["LOCALAPPDATA"]) / "MouseChord"
 CONFIG = HOME / "bindings.json"
-INK, MUTED, TEAL, BG = "#13283d", "#50677a", "#007565", "#edf2f6"
+INK, MUTED, TEAL, BG = "#1d2237", "#5b637c", "#5945dc", "#eef0f7"
 KINDS = ("Mouse", "Keyboard", "Mixed")
 HINTS = {
     "Tap": "Runs on release. Extra clicks add a short wait.",
@@ -70,11 +72,12 @@ def box(parent, bg="white", **kwargs):
     return tk.Frame(parent, bg=bg, **kwargs)
 
 
-def button(parent, text, command, accent=False):
+def button(parent, text, command, accent=False, flat=False):
     return tk.Button(parent, text=text, command=command, relief="flat", bd=0,
-                     font=("Segoe UI", 10, "bold"), padx=12, pady=6, cursor="hand2",
-                     bg=TEAL if accent else "#e4edf2", fg="white" if accent else INK,
-                     activebackground="#bde8dd", activeforeground=INK)
+                     font=("Segoe UI", -13, "bold"), padx=11, pady=6, cursor="hand2",
+                     bg=TEAL if accent else parent["bg"] if flat else "#e8e8fa",
+                     fg="white" if accent else MUTED if flat else "#443aa7",
+                     activebackground="#d9d6ff", activeforeground=INK)
 
 
 def dialog(root, title):
@@ -87,17 +90,21 @@ def dialog(root, title):
 
 
 class Editor:
-    def __init__(self, root, check=False):
+    def __init__(self, root, check=False, hidden=False):
         self.root, self.index, self.active = root, None, False
         self.config = copy.deepcopy(DEFAULT)
-        self.service = None
+        self.service = self.tray = self.poll_id = None
+        self.startup = tk.BooleanVar(value=False)
+        self.closed = False
         self.message = tk.StringVar(value="Starting…")
         root.title("MouseChord  •  Windows")
         root.configure(bg=BG)
-        root.option_add("*Font", "{Segoe UI} 10")
-        root.geometry("1080x750")
-        root.minsize(965, 660)
-        root.protocol("WM_DELETE_WINDOW", self.exit)
+        root.option_add("*Font", "{Segoe UI} -13")
+        width = min(1170, max(960, root.winfo_screenwidth()-48))
+        height = min(810, max(632, root.winfo_screenheight()-90))
+        root.geometry(f"{width}x{height}")
+        root.minsize(960, 632)
+        root.protocol("WM_DELETE_WINDOW", self.hide)
         error = None
         if not check and CONFIG.exists():
             try:
@@ -109,99 +116,203 @@ class Editor:
         self.refresh()
         self.load(0 if self.config["rules"] else None)
         if not check:
+            try:
+                entry = desktop.startup_entry()
+                self.startup.set(entry == desktop.startup_command())
+                if entry and not self.startup.get():
+                    self.start_switch.configure(text="Update startup path")
+            except OSError:
+                self.start_switch.configure(state="disabled")
+            try:
+                self.tray = desktop.Tray()
+            except OSError:
+                self.tray = None
             self.service = winio.Runtime()
             self.poll()
             if error:
                 self.message.set(error)
             else:
                 self.apply()
+            if hidden and (error or not self.tray or not self.tray.visible):
+                self.show()
 
     def header(self):
-        top = box(self.root, INK, padx=20, pady=13)
+        top = box(self.root, "white", padx=22, pady=12)
         top.pack(fill="x")
-        label(top, "MouseChord", 17, "white", True).pack(side="left")
-        label(top, "   /   Ctrl + Alt + F8 to pause", 10, "#afc7d7").pack(side="left")
+        logo = tk.Canvas(top, width=36, height=36, bg="white", highlightthickness=0)
+        logo.pack(side="left")
+        pill(logo, 0, 0, 36, 36, 10, fill=TEAL)
+        logo.create_line(9, 25, 9, 11, 18, 20, 27, 11, 27, 25, width=3,
+                         fill="white", joinstyle="round", capstyle="round")
+        self.root.iconphoto(True, self.make_icon())
+        label(top, "MouseChord", -21, bold=True).pack(side="left", padx=(10, 22))
+        for name, fn in (("Layouts", self.layouts), ("Timing", self.timing),
+                         ("Import", self.import_file), ("Export", self.export), ("Help", self.help)):
+            button(top, name, fn, flat=True).pack(side="left", padx=1)
         self.toggle = button(top, "Enable", self.pause, True)
         self.toggle.pack(side="right")
-        self.badge = label(top, "PAUSED", 10, "#97edcd", True)
+        self.badge = label(top, "●   PAUSED", -12, MUTED, True)
         self.badge.pack(side="right", padx=16)
-        bar = box(self.root, BG, padx=20, pady=10)
-        bar.pack(fill="x")
-        label(bar, "Bindings", 15, bold=True).pack(side="left")
-        for name, fn in (("Help", self.help), ("Timing", self.timing), ("Export", self.export),
-                         ("Import", self.import_file), ("Layouts", self.layouts)):
-            button(bar, name, fn).pack(side="right", padx=3)
-        foot = box(self.root, BG, padx=20, pady=10)
+        foot = box(self.root, BG, padx=22, pady=10)
         foot.pack(side="bottom", fill="x")
-        label(foot, "", textvariable=self.message, color=MUTED, anchor="w").pack(fill="x")
+        button(foot, "Quit", self.exit).pack(side="right")
+        button(foot, "Hide to tray", self.hide).pack(side="right", padx=(6, 8))
+        self.start_switch = tk.Checkbutton(foot, text="Start with Windows", bg=BG, activebackground=BG,
+                                           variable=self.startup, fg=INK, font=("Segoe UI",-13),
+                                           cursor="hand2", command=self.change_startup)
+        self.start_switch.pack(side="right", padx=(0, 14))
+        label(foot, "", -13, textvariable=self.message, color=MUTED, anchor="w").pack(
+            fill="x", expand=True, side="left")
+
+    @staticmethod
+    def make_icon():
+        photo = tk.PhotoImage(width=32, height=32)
+        for y in range(32):
+            for x in range(32):
+                if (x-15.5)**2 + (y-15.5)**2 <= 237:
+                    white = ((x-15.5)**2 + (y-min(19,max(12,y)))**2 <= 49 and
+                             y not in (14,15) and (y > 15 or x not in (15,16)))
+                    photo.put("white" if white else TEAL, (x,y))
+        return photo
 
     def body(self):
-        area = box(self.root, BG, padx=18)
-        area.pack(fill="both", expand=True)
-        left = box(area, padx=14, pady=14)
-        right = box(area, padx=16, pady=12)
-        right.pack(side="right", fill="y", padx=(12, 0))
-        left.pack(side="left", fill="both", expand=True)
         style = ttk.Style()
         style.theme_use("clam")
-        style.configure("Treeview", rowheight=36, font=("Segoe UI", 10), foreground=INK,
+        style.configure("Treeview", rowheight=33, font=("Segoe UI", -13), foreground=INK,
                         borderwidth=0, background="white", fieldbackground="white")
-        style.map("Treeview", background=[("selected", "#ceeee7")], foreground=[("selected", INK)])
-        style.configure("Treeview.Heading", background=BG, foreground=MUTED,
-                        font=("Segoe UI", 9, "bold"), relief="flat", padding=6)
-        row = box(left)
-        row.pack(fill="x", pady=(0, 12))
-        button(row, "+ New", lambda: self.load(None), True).pack(side="left")
-        button(row, "Duplicate", self.duplicate).pack(side="left", padx=5)
-        button(row, "Delete", self.delete).pack(side="right")
-        label(left, "Minimize to keep running. Close to turn off.", color=MUTED).pack(
-            side="bottom", anchor="w", pady=(10, 0))
-        grid = box(left)
+        style.map("Treeview", background=[("selected", "#ebe9ff")], foreground=[("selected", "#4334b0")])
+        style.configure("Treeview.Heading", background="#f5f6fb", foreground=MUTED,
+                        font=("Segoe UI", -11, "bold"), relief="flat", padding=6)
+        style.configure("Vertical.TScrollbar", troughcolor="#f7f8fc", borderwidth=0,
+                        background="#d0d5e2", arrowsize=11, arrowcolor=MUTED)
+        for field in ("TCombobox", "TEntry"):
+            style.configure(field, padding=6, foreground=INK, fieldbackground="#fafbfe",
+                            bordercolor="#dbdfea", lightcolor="#fafbfe", darkcolor="#fafbfe",
+                            arrowsize=12, arrowcolor=MUTED)
+            style.map(field, fieldbackground=[("readonly", "#fafbfe"), ("disabled", BG)],
+                      bordercolor=[("focus", TEAL)], foreground=[("readonly", INK)])
+        area = box(self.root, BG, padx=20, pady=0)
+        area.pack(fill="both", expand=True, pady=(16,0))
+        right = box(area, padx=21, pady=16, width=404)
+        right.pack(side="right", fill="y", padx=(16, 0))
+        right.pack_propagate(False)
+        left = box(area, BG)
+        left.pack(side="left", fill="both", expand=True)
+        left.columnconfigure(0, weight=1)
+        left.rowconfigure(0, weight=3, minsize=335)
+        left.rowconfigure(1, weight=2, minsize=168)
+        hero = box(left, PANEL)
+        hero.grid(row=0, column=0, sticky="nsew")
+        row = box(hero, PANEL, padx=18, pady=10)
+        row.pack(fill="x")
+        label(row, "Button map", -17, "white", True).pack(side="left")
+        label(row, "●  Assigned", -12, MINT).pack(side="right")
+        label(row, "Click a button to edit", -12, "#c0c5e0").pack(side="right", padx=16)
+        self.device = DeviceMap(hero, self.choose_button)
+        self.device.pack(fill="both", expand=True)
+        listing = box(left, padx=12, pady=10)
+        listing.grid(row=1, column=0, sticky="nsew", pady=(14, 0))
+        row = box(listing)
+        row.pack(fill="x", pady=(0, 9))
+        self.count = label(row, "Bindings", -17, bold=True)
+        self.count.pack(side="left")
+        button(row, "+ New", self.new, True).pack(side="right")
+        button(row, "Duplicate", self.duplicate).pack(side="right", padx=5)
+        button(row, "Delete", self.delete, flat=True).pack(side="right")
+        grid = box(listing)
         grid.pack(fill="both", expand=True)
         self.table = ttk.Treeview(grid, columns=("Input", "Trigger", "Action", "App"),
-                                  show="headings", selectmode="browse", height=8)
-        for name, width in zip(self.table["columns"], (115, 130, 155, 80)):
-            self.table.column(name, width=width, minwidth=58, anchor="w")
+                                  show="headings", selectmode="browse", height=1)
+        for name, width in zip(self.table["columns"], (108, 125, 190, 72)):
+            self.table.column(name, width=width, minwidth=48, anchor="w")
             self.table.heading(name, text=name.upper(), anchor="w")
         scroll = ttk.Scrollbar(grid, command=self.table.yview)
         scroll.pack(side="right", fill="y")
         self.table.configure(yscrollcommand=scroll.set)
         self.table.pack(fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", self.selected)
-
-        self.title = label(right, "Edit binding", 14, bold=True)
-        self.title.pack(anchor="w")
+        self.title = label(right, "Edit binding", -21, bold=True)
+        self.title.pack(anchor="w", pady=(0, 10))
         self.fields = {}
-        for name, options in (("Source", KINDS), ("Button", BUTTONS+WHEEL),
-                              ("Shortcut", None), ("Trigger", MODES),
-                              ("Detail", ()), ("App", None), ("Preset", tuple(PRESETS)),
-                              ("Playback", tuple(SPEEDS))):
-            row = box(right)
-            row.pack(fill="x", pady=3)
-            caption = label(row, name, anchor="w", width=10, color=MUTED)
+        self.rows = {}
+        self.tabs = {}
+        segment = box(right, BG, padx=3, pady=3)
+        segment.pack(fill="x", pady=(0,10))
+        self.fields["Source"] = (tk.StringVar(), segment, None)
+        for name in KINDS:
+            tab = button(segment, name, lambda n=name: self.source(n))
+            tab.pack(side="left", expand=True, fill="x")
+            self.tabs[name] = tab
+        inputs = box(right)
+        inputs.pack(fill="x")
+        inputs.columnconfigure(0, weight=1)
+        for j,(name, options) in enumerate((("Button", BUTTONS+WHEEL), ("Shortcut", None),
+                                            ("Trigger", MODES), ("Detail", ()), ("App", None),
+                                            ("Preset", tuple(PRESETS)), ("Playback", tuple(SPEEDS)))):
+            row = box(inputs)
+            self.rows[name] = row
+            row.grid(row=j, column=0, sticky="ew", pady=3)
+            caption = label(row, name, -13, color=MUTED, anchor="w", width=10)
             caption.pack(side="left")
             var = tk.StringVar()
             if options is None:
-                widget = ttk.Entry(row, textvariable=var, width=26)
+                widget = ttk.Entry(row, textvariable=var, width=16)
             else:
-                widget = ttk.Combobox(row, values=options, textvariable=var,
-                                      state="readonly", width=24)
-            widget.pack(side="right", fill="x", expand=True)
+                widget = ttk.Combobox(row, values=options, textvariable=var, state="readonly", width=16)
+            widget.pack(side="left", fill="x", expand=True)
             self.fields[name] = (var, widget, caption)
-            if name in ("Source", "Trigger"):
+            if name in ("Button", "Trigger"):
                 widget.bind("<<ComboboxSelected>>", self.adapt)
             if name == "Preset":
                 widget.bind("<<ComboboxSelected>>", lambda e: self.script(PRESETS[self.val("Preset")]))
-        self.hint = label(right, "", color=MUTED, anchor="w", justify="left", wraplength=338)
-        self.hint.pack(fill="x", pady=5)
+        self.hint = label(right, "", -12, color=MUTED, anchor="w", justify="left", wraplength=356)
+        self.hint.pack(fill="x", pady=6)
         row = box(right)
-        row.pack(fill="x", pady=(0, 5))
+        row.pack(fill="x", pady=(0, 8))
         button(row, "Browse templates", self.templates).pack(side="left")
         button(row, "Record macro", self.recorder).pack(side="right")
         button(right, "Save & enable", self.save, True).pack(side="bottom", fill="x", pady=(10, 0))
-        self.steps = tk.Text(right, width=39, height=5, font=("Consolas", 10), bg="#f3f7fa",
-                             fg=INK, relief="flat", padx=8, pady=8, undo=True, wrap="none")
+        label(right, "ACTION STEPS", -11, MUTED, True).pack(anchor="w", pady=(0, 5))
+        self.steps = tk.Text(right, width=1, height=1, font=("Consolas", -14), bg="#f4f5fb",
+                             fg=INK, relief="flat", padx=10, pady=8, undo=True, wrap="char")
         self.steps.pack(fill="both", expand=True)
+        self.steps.bind("<<Modified>>", self.edited)
+
+    def edited(self, event):
+        if self.steps.edit_modified():
+            self.steps.edit_modified(False)
+            value = self.steps.get("1.0", "end-1c").strip()
+            self.set("Preset", next((k for k,v in PRESETS.items() if v == value), "Custom"))
+
+    def source(self, name):
+        if name != self.val("Source"):
+            self.set("Source", name)
+            self.set("Shortcut", {"Keyboard": "ctrl+shift+j", "Mixed": "ctrl"}.get(name, ""))
+            self.adapt()
+
+    def choose_button(self, name):
+        rules = self.config["rules"]
+        matches = [i for i, row in enumerate(rules) if not row[1].startswith("Key ")
+                   and row[1].split("+")[-1] == name]
+        if matches:
+            matches.sort(key=lambda i: (rules[i][1] != name, rules[i][0] != "*",
+                                        rules[i][2] not in ("Instant", "Tap")))
+            self.load(matches[0])
+        else:
+            self.load(None)
+            self.set("Button", name)
+            self.script("click " + name)
+            self.adapt()
+
+    def new(self):
+        key = self.val("Button")
+        self.load(None)
+        self.set("Button", key)
+        used = [r[2] for r in self.config["rules"] if r[:2] == ["*", key]]
+        if key not in WHEEL:
+            self.set("Trigger", next((t for t in MODES[:4] if t not in used), "Gesture"))
+            self.set("Detail", "U" if self.val("Trigger") == "Gesture" else "")
+        self.adapt()
 
     def val(self, name):
         return self.fields[name][0].get().strip()
@@ -218,7 +329,21 @@ class Editor:
         if kb:
             self.set("Trigger", "Tap")
             self.set("App", "*")
+        wheel = not kb and self.val("Button") in WHEEL
+        if wheel:
+            self.set("Trigger", "Tap")
         mode = self.val("Trigger")
+        self.device.select(None if kb else self.val("Button"), self.config["rules"])
+        for name, visible in (("Button", not kb), ("Shortcut", mixed or kb),
+                              ("Trigger", not kb and not wheel), ("App", not kb),
+                              ("Detail", mode in ("Gesture", "Chord"))):
+            if visible:
+                self.rows[name].grid()
+            else:
+                self.rows[name].grid_remove()
+        for selected, tab in self.tabs.items():
+            tab.configure(bg="white" if selected == source else BG,
+                          fg=TEAL if selected == source else MUTED)
         for key, enabled, state in (("Button", not kb, "readonly"),
                                     ("Trigger", not kb, "readonly"),
                                     ("Shortcut", kb or mixed, "normal"),
@@ -235,7 +360,7 @@ class Editor:
         text += ("\nModifiers: ctrl, shift, alt, win. Join with +." if mixed else
                  "\nApp: * for all, or a name like chrome.exe." if not kb else
                  "\nRelease modifiers for shortcut playback.")
-        self.hint.configure(text=text)
+        self.hint.configure(text="One action per wheel event." if wheel else text)
 
     def script(self, value):
         speed = "Recorded"
@@ -245,9 +370,11 @@ class Editor:
         self.set("Playback", speed)
         self.steps.delete("1.0", "end")
         self.steps.insert("1.0", value)
+        self.steps.edit_reset()
         self.set("Preset", next((k for k, v in PRESETS.items() if v == value), "Custom"))
 
     def refresh(self):
+        self.count.configure(text=f"Bindings  ·  {len(self.config['rules'])}")
         self.table.delete(*self.table.get_children())
         for i, (app, btn, mode, value) in enumerate(self.config["rules"]):
             name = next((k for k, v in PRESETS.items() if v == value), None)
@@ -426,8 +553,7 @@ class Editor:
         search.focus_set()
 
     def recorder(self):
-        if self.service:
-            self.service.request(None)
+        self.request(None)
         record(self.root, self.script)
 
     def timing(self):
@@ -455,7 +581,10 @@ class Editor:
     def export(self):
         path = filedialog.asksaveasfilename(defaultextension=".json", initialfile="mousechord.json")
         if path:
-            write_config(Path(path), self.config)
+            try:
+                write_config(Path(path), self.config)
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Could not export", str(exc))
 
     def import_file(self):
         path = filedialog.askopenfilename(filetypes=[("MouseChord profiles", "*.json")])
@@ -484,7 +613,7 @@ class Editor:
         label(w, "One action per line", 15, bold=True).pack(anchor="w")
         label(w, "A preset replaces the editor. You can then add more steps.\n"
                  "Playback Instant ignores waits. Recorded restores the original timing.\n"
-                 "Save & enable applies the entire saved list. Close to exit.", justify="left").pack(anchor="w")
+                 "Save & enable applies the entire saved list. Close to hide. Quit exits.", justify="left").pack(anchor="w")
         examples = [
             ("switch", "Alt down, Tab down, Tab up, Alt up"),
             ("confirm", "Switch, then Enter only for a recognized persistent switcher"),
@@ -506,27 +635,105 @@ class Editor:
                  "Ctrl+Alt+F8 pauses all bindings. Minimize to keep remapping.",
               color=MUTED, justify="left").pack(anchor="w", pady=(12, 0))
 
-    def apply(self):
+    def show(self):
+        self.root.deiconify()
+        self.root.lift()
+        modal = self.root.grab_current()
+        (modal or self.root).focus_force()
+
+    def hide(self):
+        if not self.tray or not self.tray.update(self.active, self.startup.get()):
+            self.show()
+            self.message.set("Tray unavailable. Minimize instead, or use Quit to exit.")
+            return
+        self.root.withdraw()
+
+    def sync_tray(self):
+        if self.tray and not self.tray.update(self.active, self.startup.get()):
+            if self.root.state() == "withdrawn":
+                self.show()
+            self.message.set("Tray unavailable. The editor will stay accessible.")
+
+    def change_startup(self):
+        try:
+            desktop.set_startup(self.startup.get())
+            self.start_switch.configure(text="Start with Windows")
+        except (OSError, ValueError) as exc:
+            self.startup.set(not self.startup.get())
+            self.show()
+            messagebox.showerror("Could not update startup", str(exc), parent=self.root)
+        else:
+            self.message.set("Launch in the tray at sign-in." if self.startup.get()
+                             else "Start with Windows is off.")
+        self.sync_tray()
+
+    def tray_event(self, cmd):
+        if cmd == "open":
+            self.show()
+        elif cmd == "restart":
+            self.sync_tray()
+        elif cmd == "quit":
+            self.exit()
+        elif cmd == "startup":
+            self.startup.set(not self.startup.get())
+            self.change_startup()
+        elif cmd == "pause":
+            if self.root.grab_current() and not self.active:
+                self.show()
+                self.message.set("Close the dialog before enabling bindings.")
+            else:
+                self.pause()
+
+    def request(self, config):
         if self.service:
-            self.service.request(self.config)
+            try:
+                self.service.request(config)
+            except (RuntimeError, OSError) as exc:
+                self.show()
+                self.message.set(str(exc))
+
+    def apply(self):
+        self.request(self.config)
 
     def pause(self):
-        if self.service:
-            self.service.request(None if self.active else self.config)
+        self.request(None if self.active else self.config)
 
     def poll(self):
+        if self.closed:
+            return
+        if self.tray:
+            for _ in range(10):
+                try:
+                    cmd = self.tray.commands.get_nowait()
+                except queue.Empty:
+                    break
+                self.tray_event(cmd)
+                if self.closed:
+                    return
         try:
-            while True:
+            for _ in range(30):
                 state, message = self.service.status.get_nowait()
                 self.message.set(message)
                 if state != "notice":
                     self.active = state == "active"
                     self.toggle.configure(text="Pause" if self.active else "Enable")
-                    self.badge.configure(text="ACTIVE" if self.active else "PAUSED")
+                    self.badge.configure(text="●   ACTIVE" if self.active else "●   PAUSED",
+                                         fg="#067d69" if self.active else MUTED)
+                    self.sync_tray()
+                    if state == "error":
+                        self.show()
         except queue.Empty:
-            self.root.after(180, self.poll)
+            pass
+        self.poll_id = self.root.after(120, self.poll)
 
     def exit(self):
+        if self.closed:
+            return
+        self.closed = True
+        if self.poll_id:
+            self.root.after_cancel(self.poll_id)
+        if self.tray:
+            self.tray.close()
         if self.service:
             self.service.stop()
         self.root.destroy()
@@ -534,25 +741,30 @@ class Editor:
 
 def main():
     check = "--check" in sys.argv
+    hidden = "--tray" in sys.argv and not check
     handle = winio.one_instance() if not check else None
     if not check and not handle:
-        winio.user.MessageBoxW(None, "MouseChord is already running.", "MouseChord", 0)
+        if not hidden and not desktop.show_existing():
+            winio.user.MessageBoxW(None, "MouseChord is already running. Check the tray.", "MouseChord", 0)
         return
     root = tk.Tk()
-    if check:
+    if check or hidden:
         root.withdraw()
-    editor = Editor(root, check)
-    if check:
-        validate(editor.config)
-        for i in range(len(editor.config["rules"])):
-            editor.load(i)
-        editor.load(None)
-        root.update_idletasks()
-        editor.exit()
-        print(f"Editor startup OK. {len(PRESETS)} templates available.")
-    else:
-        root.mainloop()
-        winio.close(handle)
+    try:
+        editor = Editor(root, check, hidden)
+        if check:
+            validate(editor.config)
+            for i in range(len(editor.config["rules"])):
+                editor.load(i)
+            editor.load(None)
+            root.update_idletasks()
+            editor.exit()
+            print(f"Editor startup OK. {len(PRESETS)} templates available.")
+        else:
+            root.mainloop()
+    finally:
+        if handle:
+            winio.close(handle)
 
 
 if __name__ == "__main__":
