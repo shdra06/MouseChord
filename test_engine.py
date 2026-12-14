@@ -139,3 +139,39 @@ class InputTests(unittest.TestCase):
         for name, script in ACTIONS.items():
             with self.subTest(name=name):
                 parse(script)
+
+    def test_starter_layouts(self):
+        from templates import LAYOUTS
+        for name, layout in LAYOUTS.items():
+            with self.subTest(layout=name):
+                compile_rules(dict(DEFAULT, rules=layout or DEFAULT["rules"]))
+
+    def test_layout_instant_press(self):
+        from templates import LAYOUTS
+        config = dict(DEFAULT, rules=LAYOUTS["Instant app switch"])
+        e = Engine(config, self.log.append)
+        self.assertTrue(e.event("Back", True, 0))
+        self.assertEqual(self.log, [parse("confirm")])
+        e.tick(600)
+        self.assertTrue(e.event("Back", False, 610))
+        self.assertEqual(len(self.log), 1)
+
+    def test_multisegment_gesture(self):
+        cfg = dict(DEFAULT, rules=[["*", "Forward", "Gesture UR", "keys ctrl+t"]])
+        e = Engine(cfg, self.log.append)
+        e.event("Forward", True, 0, 250, 250)
+        e.move(250, 150)
+        e.move(380, 150)
+        e.event("Forward", False, 200)
+        self.assertEqual(self.log, [parse("keys ctrl+t")])
+
+    def test_chord_suppresses_pending_hold(self):
+        cfg = dict(DEFAULT, rules=[["*", "Forward", "Chord Left", "keys ctrl+t"],
+                                   ["*", "Forward", "Hold", "keys ctrl+s"]])
+        e = Engine(cfg, self.log.append)
+        e.event("Forward", True, 0)
+        e.event("Left", True, 10)
+        e.event("Left", False, 20)
+        e.tick(700)
+        e.event("Forward", False, 710)
+        self.assertEqual(self.log, [parse("keys ctrl+t")])

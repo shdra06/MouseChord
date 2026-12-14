@@ -12,7 +12,7 @@ from engine import (BUTTONS, DEFAULT, MODES, MODS, SPEEDS, WHEEL,
                     compile_rules, parse)
 import winio
 from recorder import record
-from templates import ACTIONS as PRESETS, GROUPS
+from templates import ACTIONS as PRESETS, GROUPS, LAYOUTS
 
 HOME = Path(os.environ["LOCALAPPDATA"]) / "MouseChord"
 CONFIG = HOME / "bindings.json"
@@ -129,7 +129,7 @@ class Editor:
         bar.pack(fill="x")
         label(bar, "Bindings", 15, bold=True).pack(side="left")
         for name, fn in (("Help", self.help), ("Timing", self.timing), ("Export", self.export),
-                         ("Import", self.import_file), ("Defaults", self.reset)):
+                         ("Import", self.import_file), ("Layouts", self.layouts)):
             button(bar, name, fn).pack(side="right", padx=3)
         foot = box(self.root, BG, padx=20, pady=10)
         foot.pack(side="bottom", fill="x")
@@ -340,9 +340,37 @@ class Editor:
             del data["rules"][self.index]
             self.commit(data)
 
-    def reset(self):
-        if messagebox.askyesno("Restore defaults", "Replace all saved bindings with the starter set?"):
-            self.commit(copy.deepcopy(DEFAULT), 0)
+    def layouts(self):
+        w = dialog(self.root, "Choose a starter layout")
+        label(w, "Starter layouts", 15, bold=True).pack(anchor="w")
+        label(w, "These replace all saved bindings and timings. Export first to keep a copy.",
+              color=MUTED).pack(pady=(3, 12))
+        name = tk.StringVar(value="Instant app switch")
+        picker = ttk.Combobox(w, values=tuple(LAYOUTS), state="readonly", textvariable=name)
+        picker.pack(fill="x")
+        preview = tk.Text(w, width=64, height=12, font=("Consolas", 10), bg=BG, fg=INK,
+                          relief="flat", padx=10, pady=8)
+        preview.pack(pady=12)
+
+        def show(event=None):
+            preview.configure(state="normal")
+            preview.delete("1.0", "end")
+            for _, btn, trigger, action in LAYOUTS[name.get()] or DEFAULT["rules"]:
+                title = next((k for k, v in PRESETS.items() if v == action), action)
+                preview.insert("end", f"{btn:<20} {trigger:<18} {title}\n")
+            preview.configure(state="disabled")
+
+        def choose():
+            if messagebox.askyesno("Replace bindings", "Apply " + name.get() + "?", parent=w):
+                config = copy.deepcopy(DEFAULT)
+                if LAYOUTS[name.get()]:
+                    config["rules"] = copy.deepcopy(LAYOUTS[name.get()])
+                self.commit(config, 0)
+                w.destroy()
+
+        picker.bind("<<ComboboxSelected>>", show)
+        show()
+        button(w, "Replace & enable", choose, True).pack()
 
     def templates(self):
         w = dialog(self.root, "Browse templates")

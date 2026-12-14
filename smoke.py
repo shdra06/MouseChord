@@ -15,6 +15,11 @@ def main():
     root = tk.Tk()
     editor = Editor(root, check=True)
     root.update()
+    editor.layouts()
+    root.update()
+    for w in root.winfo_children():
+        if isinstance(w, tk.Toplevel):
+            w.destroy()
     editor.templates()
     root.update()
     for w in root.winfo_children():

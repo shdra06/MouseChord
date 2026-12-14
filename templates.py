@@ -85,3 +85,54 @@ GROUPS = {
     },
 }
 ACTIONS = {**PRESETS, **{k: v for group in GROUPS.values() for k, v in group.items()}}
+
+# None restores the full default configuration including timings.
+LAYOUTS = {
+    "Everyday • defaults": None,
+    "Instant app switch": [
+        ["*", "Back", "Instant", "confirm"],
+        ["*", "Forward", "Instant", "keys alt+shift+tab"],
+    ],
+    "Browser": [
+        ["*", "Back", "Tap", "keys browserback"],
+        ["*", "Forward", "Tap", "keys browserforward"],
+        ["*", "Back", "Hold", "keys ctrl+shift+t"],
+        ["*", "Forward", "Hold", "keys ctrl+t"],
+        ["*", "Back", "Chord WheelUp", "keys ctrl+shift+tab"],
+        ["*", "Back", "Chord WheelDown", "keys ctrl+tab"],
+        ["*", "Forward", "Gesture L", "keys ctrl+shift+tab"],
+        ["*", "Forward", "Gesture R", "keys ctrl+tab"],
+    ],
+    "Music & brightness": [
+        ["*", "Back", "Tap", "keys play"],
+        ["*", "Back", "Double", "keys prev"],
+        ["*", "Back", "Repeat", "keys volumedown"],
+        ["*", "Forward", "Tap", "keys next"],
+        ["*", "Forward", "Double", "keys mute"],
+        ["*", "Forward", "Repeat", "keys volumeup"],
+        ["*", "Forward", "Gesture U", "light 10"],
+        ["*", "Forward", "Gesture D", "light -10"],
+    ],
+    "Edit & write": [
+        ["*", "Back", "Tap", "keys ctrl+c"],
+        ["*", "Forward", "Tap", "keys ctrl+v"],
+        ["*", "Back", "Hold", "keys ctrl+z"],
+        ["*", "Forward", "Hold", "keys ctrl+y"],
+        ["*", "Back", "Chord Forward", "keys ctrl+s"],
+        ["*", "Forward", "Chord Back", "keys win+v"],
+    ],
+    "Mixed • multitask": [
+        ["*", "Back", "Instant", "confirm"],
+        ["*", "Forward", "Instant", "keys win+tab"],
+        ["*", "shift+Back", "Instant", "keys ctrl+win+left"],
+        ["*", "shift+Forward", "Instant", "keys ctrl+win+right"],
+        ["*", "ctrl+Back", "Instant", "keys ctrl+shift+tab"],
+        ["*", "ctrl+Forward", "Instant", "keys ctrl+tab"],
+        ["*", "Key ctrl+shift+f9", "Tap", "confirm"],
+    ],
+    "Keyboard only": [
+        ["*", "Key ctrl+shift+f9", "Tap", "confirm"],
+        ["*", "Key ctrl+shift+f10", "Tap", "keys win+tab"],
+        ["*", "Key ctrl+shift+f11", "Tap", "keys play"],
+    ],
+}

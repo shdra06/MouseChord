@@ -218,6 +218,8 @@ def _play(steps, cancelled, held):
                     return
                 if now() >= deadline:
                     raise RuntimeError("Release the modifier keys and try again.")
+        if cancelled.is_set():
+            break
         if cmd == "down":
             if arg not in held:
                 held.append(arg)
@@ -269,7 +271,8 @@ class Runtime:
         self.hook = self.timer = None
         self.callback = HOOK(self.mouse)
         self.thread = threading.Thread(target=self.pump, daemon=True)
-        threading.Thread(target=self.worker, daemon=True).start()
+        self.player = threading.Thread(target=self.worker, daemon=True)
+        self.player.start()
         self.thread.start()
 
     def request(self, config):
@@ -285,6 +288,7 @@ class Runtime:
         if self.tid:
             post(self.tid, 0x12, 0, 0)
         self.thread.join(1)
+        self.player.join(1)  # Let cancelled playback release held keys before exit.
 
     def enqueue(self, action):
         if self.closing.is_set() or self.token.is_set():
