@@ -13,7 +13,7 @@ class InputTests(unittest.TestCase):
 
     def test_instant_switch(self):
         self.tap("Back", 0)
-        self.assertEqual(self.log, [parse("switch")])
+        self.assertEqual(self.log, [parse("confirm")])
 
     def test_hold_consumes_tap(self):
         self.e.event("Back", True, 0)
@@ -100,3 +100,42 @@ class InputTests(unittest.TestCase):
     def test_presets(self):
         for script in PRESETS.values():
             self.assertTrue(parse(script))
+
+    def test_instant_mouse(self):
+        e = Engine(dict(DEFAULT, rules=[["*", "Back", "Instant", "switch"]]), self.log.append)
+        self.assertTrue(e.event("Back", True, 0))
+        self.assertEqual(self.log, [parse("switch")])
+        self.assertTrue(e.event("Back", False, 5))
+        self.assertEqual(len(self.log), 1)
+
+    def test_mixed(self):
+        e = Engine(dict(DEFAULT, rules=DEFAULT["rules"] + [
+            ["*", "ctrl+Back", "Tap", "keys ctrl+t"]]), self.log.append)
+        e.event("Back", True, 0, mods="ctrl")
+        e.event("Back", False, 50)
+        self.assertEqual(self.log, [parse("keys ctrl+t")])
+
+    def test_keyboard_recursion(self):
+        for action in ("keys ctrl+j", "down lctrl\ndown j\nup j\nup lctrl"):
+            with self.assertRaises(ValueError):
+                compile_rules(dict(DEFAULT, rules=[["*", "Key ctrl+j", "Tap", action]]))
+
+    def test_timing(self):
+        raw = "down lalt\nwait 80\ndown tab\nwait 20\nup tab\nup lalt"
+        self.assertEqual(parse(raw)[1], ("wait", 80))
+        self.assertEqual(parse("speed 2x faster\n"+raw)[1], ("wait", 40))
+        self.assertEqual(parse("speed Half speed\n"+raw)[1], ("wait", 160))
+        self.assertEqual(parse("speed Instant\n"+raw), [
+            ("down", 164), ("down", 9), ("up", 9), ("up", 164)])
+
+    def test_unbalanced(self):
+        for script in ("down lalt", "up b", "down shift\nopen calc.exe\nup shift"):
+            with self.assertRaises(ValueError):
+                parse(script)
+
+    def test_template_library(self):
+        from templates import ACTIONS
+        self.assertGreaterEqual(len(ACTIONS), 120)
+        for name, script in ACTIONS.items():
+            with self.subTest(name=name):
+                parse(script)

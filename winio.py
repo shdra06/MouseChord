@@ -110,7 +110,7 @@ def now():
 
 
 def key(vk, up=False, scan=0):
-    extended = 33 <= vk <= 40 or vk in (45, 46, 91, 92) or 166 <= vk <= 183
+    extended = 33 <= vk <= 40 or vk in (44, 45, 46, 91, 92, 93, 111, 144, 163, 165) or 166 <= vk <= 183
     flags = (4 if scan else int(extended)) | (2 if up else 0)
     return Input(1, Data(key=Keyboard(vk, scan, flags, 0, 0)))
 
@@ -198,10 +198,19 @@ def light(delta):
 
 
 def play(steps, cancelled):
+    held = []
+    try:
+        _play(steps, cancelled, held)
+    finally:
+        if held:
+            send([key(code, True) for code in reversed(held)])
+
+
+def _play(steps, cancelled, held):
     for cmd, arg in steps:
         if cancelled.is_set():
             break
-        if cmd in ("keys", "text", "switch", "confirm", "click"):
+        if not held and cmd in ("keys", "text", "switch", "confirm", "click", "down"):
             # Do not release physical modifiers or mix them into the output.
             deadline = now() + 1800
             while mods():
@@ -209,7 +218,14 @@ def play(steps, cancelled):
                     return
                 if now() >= deadline:
                     raise RuntimeError("Release the modifier keys and try again.")
-        if cmd in ("switch", "confirm"):
+        if cmd == "down":
+            if arg not in held:
+                held.append(arg)
+            send([key(arg)])
+        elif cmd == "up":
+            send([key(arg, True)])
+            held.remove(arg)
+        elif cmd in ("switch", "confirm"):
             switch(cmd == "confirm", cancelled)
         elif cmd == "keys":
             keys(arg)

@@ -31,7 +31,7 @@ PRESETS = {
 DEFAULT = {
     "gap": 260, "hold": 480, "step": 48, "rate": 140,
     "rules": [
-        ["*", "Back", "Tap", "switch"],
+        ["*", "Back", "Tap", "confirm"],
         ["*", "Back", "Hold", "keys win+tab"],
         ["*", "Forward", "Tap", "keys browserforward"],
         ["*", "Forward", "Double", "keys play"],
@@ -52,14 +52,42 @@ VK.update(ctrl=17, shift=16, alt=18, win=91, tab=9, enter=13, space=32,
           volumeup=175, next=176, prev=177, play=179, minus=189, plus=187)
 
 
+VK.update(lctrl=162, rctrl=163, lshift=160, rshift=161, lalt=164, ralt=165,
+          rwin=92, capslock=20, printscreen=44, scrolllock=145, numlock=144,
+          apps=93, pause=19, comma=188, period=190, slash=191, quote=222,
+          semicolon=186, backtick=192, lbracket=219, rbracket=221, backslash=220,
+          multiply=106, add=107, subtract=109, decimal=110, divide=111)
+VK.update({f"num{i}": 96+i for i in range(10)})
+MOD_BITS = {18: 1, 164: 1, 165: 1, 17: 2, 162: 2, 163: 2, 16: 4, 160: 4,
+            161: 4, 91: 8, 92: 8}
+SPEEDS = {"Recorded": 1, "Instant": 0, "2x faster": 0.5, "Half speed": 2}
+
+
 def parse(script):
     steps = []
+    held = set()
+    factor = 1
     for line in script.strip().splitlines():
         if not line.strip():
             continue
         cmd, _, arg = line.strip().partition(" ")
         arg = arg.strip()
-        if cmd == "keys":
+        if cmd == "speed" and not steps and arg in SPEEDS:
+            factor = SPEEDS[arg]
+            continue
+        if held and cmd not in ("down", "up", "wait", "click"):
+            raise ValueError("Release held keys before the next action.")
+        if cmd in ("down", "up"):
+            if arg not in VK:
+                raise ValueError("Unknown key: " + arg)
+            arg = VK[arg]
+            if cmd == "down":
+                held.add(arg)
+            elif arg not in held:
+                raise ValueError("Key release without a press")
+            else:
+                held.remove(arg)
+        elif cmd == "keys":
             names = arg.lower().split("+")
             if len(names) > 8 or not all(n in VK for n in names):
                 raise ValueError("Unknown shortcut: " + arg)
@@ -68,6 +96,10 @@ def parse(script):
             arg = int(arg)
             if not ((0 <= arg <= 10000) if cmd == "wait" else (-100 <= arg <= 100)):
                 raise ValueError("Out of range: " + line)
+            if cmd == "wait":
+                arg = round(arg * factor)
+                if not arg:
+                    continue
         elif cmd == "click" and arg in BUTTONS + WHEEL:
             pass
         elif cmd in ("open", "text") and 0 < len(arg) <= 1024:
@@ -77,6 +109,8 @@ def parse(script):
         else:
             raise ValueError("Invalid step: " + line)
         steps.append((cmd, arg))
+    if held:
+        raise ValueError("Missing key release. Every down needs a matching up.")
     if not 1 <= len(steps) <= 200:
         raise ValueError("Enter 1 to 200 action steps.")
     return steps
@@ -91,7 +125,7 @@ def shortcut(value):
     mods = parts[:-1]
     if (not mods or len(set(mods)) != len(mods) or
             any(m not in MODS for m in mods) or
-            parts[-1] not in VK or parts[-1] in MODS or parts[-1] == "f12"):
+            parts[-1] not in VK or VK[parts[-1]] in MOD_BITS or parts[-1] == "f12"):
         raise ValueError("Use a modifier and one key, e.g. ctrl+shift+j (F12 reserved).")
     pair = (sum(MODS[m] for m in mods), VK[parts[-1]])
     if pair in (PANIC, (1, 9), (3, 46)):
@@ -111,15 +145,22 @@ def keyboard_rules(config):
             result[pair] = parse(script)
     # Avoid sending output back into a registered trigger.
     for _, _, _, script in config["rules"]:
+        held = set()
         for command, arg in parse(script):
-            if command == "keys":
-                mask = 0
-                for code in arg:
-                    for name, bit in MODS.items():
-                        if code == VK[name]:
-                            mask |= bit
+            if command == "up":
+                held.remove(arg)
+            elif command in ("keys", "down"):
+                if command == "keys":
+                    held.clear()
+                for code in (arg if command == "keys" else [arg]):
+                    held.add(code)
+                    mask = 0
+                    for key in held:
+                        mask |= MOD_BITS.get(key, 0)
                     if (mask, code) in result or (mask, code) == PANIC:
                         raise ValueError("An output would trigger a registered shortcut.")
+                if command == "keys":
+                    held.clear()
     return result
 
 

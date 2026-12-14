@@ -5,13 +5,14 @@ import os
 from pathlib import Path
 import queue
 import sys
-import time
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-from engine import (BUTTONS, DEFAULT, MODES, MODS, PRESETS, VK, WHEEL,
+from engine import (BUTTONS, DEFAULT, MODES, MODS, SPEEDS, WHEEL,
                     compile_rules, parse)
 import winio
+from recorder import record
+from templates import ACTIONS as PRESETS, GROUPS
 
 HOME = Path(os.environ["LOCALAPPDATA"]) / "MouseChord"
 CONFIG = HOME / "bindings.json"
@@ -83,82 +84,6 @@ def dialog(root, title):
     w.resizable(False, False)
     w.grab_set()
     return w
-
-
-def record(root, accept):
-    """Capture only key presses, clicks and wheel events delivered to this pad."""
-    w = dialog(root, "Record a macro")
-    label(w, "Record a sequence", 15, bold=True).pack(anchor="w")
-    label(w, "Keep focus on the pad. Never record passwords. Esc cancels.", color=MUTED).pack()
-    pad = tk.Canvas(w, width=440, height=128, bg=INK, highlightthickness=2,
-                    highlightbackground=MUTED, highlightcolor=TEAL, takefocus=True)
-    pad.pack(pady=12)
-    title = pad.create_text(220, 64, text="Click here to start", fill="white",
-                            font=("Segoe UI", 13, "bold"))
-    preview = tk.StringVar()
-    label(w, "", textvariable=preview, color=MUTED).pack()
-    timed = tk.BooleanVar(value=True)
-    tk.Checkbutton(w, text="Keep pauses between inputs", variable=timed, bg="white").pack()
-    lines, held, last = [], set(), [None]
-    modifiers = {16: "shift", 17: "ctrl", 18: "alt", 91: "win", 92: "win",
-                 160: "shift", 161: "shift", 162: "ctrl", 163: "ctrl", 164: "alt", 165: "alt"}
-    names = {v: k for k, v in VK.items()}
-
-    def add(line):
-        t = time.monotonic()
-        if len(lines) >= 199:
-            preview.set("Recording limit reached")
-            return
-        if last[0] and timed.get():
-            pause = min(10000, int(1000*(t-last[0])))
-            if pause > 30:
-                lines.append("wait " + str(pause))
-        lines.append(line)
-        last[0] = t
-        preview.set(f"{len(lines)} steps   •   {line}")
-
-    def on_key(event):
-        code = event.keycode
-        if code == 27:
-            w.destroy()
-        elif code in modifiers:
-            held.add(modifiers[code])
-        elif code in names:
-            add("keys " + "+".join([m for m in MODS if m in held] + [names[code]]))
-        else:
-            preview.set("Unsupported key. Add text manually in the editor.")
-        return "break"
-
-    def mouse(event):
-        if w.focus_get() != pad:
-            pad.focus_set()
-        else:
-            name = {1: "Left", 2: "Middle", 3: "Right"}.get(event.num)
-            if name:
-                add("click " + name)
-        return "break"
-
-    def finish():
-        if lines:
-            accept("\n".join(lines))
-        w.destroy()
-
-    def focus(active):
-        held.clear()
-        last[0] = None
-        pad.itemconfigure(title, text="●  Recording in this pad" if active else "Click here to start")
-
-    pad.bind("<FocusIn>", lambda e: focus(True))
-    pad.bind("<FocusOut>", lambda e: focus(False))
-    pad.bind("<KeyPress>", on_key)
-    pad.bind("<KeyRelease>", lambda e: held.discard(modifiers.get(e.keycode)))
-    pad.bind("<ButtonPress>", mouse)
-    pad.bind("<MouseWheel>", lambda e: add("click WheelUp" if e.delta > 0 else "click WheelDown")
-             if w.focus_get() == pad else None)
-    row = box(w)
-    row.pack(pady=(14, 0))
-    button(row, "Cancel", w.destroy).pack(side="left", padx=5)
-    button(row, "Use recording", finish, True).pack(side="left")
 
 
 class Editor:
@@ -249,7 +174,8 @@ class Editor:
         self.fields = {}
         for name, options in (("Source", KINDS), ("Button", BUTTONS+WHEEL),
                               ("Shortcut", None), ("Trigger", MODES),
-                              ("Detail", ()), ("App", None), ("Preset", tuple(PRESETS))):
+                              ("Detail", ()), ("App", None), ("Preset", tuple(PRESETS)),
+                              ("Playback", tuple(SPEEDS))):
             row = box(right)
             row.pack(fill="x", pady=3)
             caption = label(row, name, anchor="w", width=10, color=MUTED)
@@ -270,7 +196,7 @@ class Editor:
         self.hint.pack(fill="x", pady=5)
         row = box(right)
         row.pack(fill="x", pady=(0, 5))
-        label(row, "Action steps", bold=True).pack(side="left")
+        button(row, "Browse templates", self.templates).pack(side="left")
         button(row, "Record macro", self.recorder).pack(side="right")
         button(right, "Save & enable", self.save, True).pack(side="bottom", fill="x", pady=(10, 0))
         self.steps = tk.Text(right, width=39, height=5, font=("Consolas", 10), bg="#f3f7fa",
@@ -312,6 +238,11 @@ class Editor:
         self.hint.configure(text=text)
 
     def script(self, value):
+        speed = "Recorded"
+        if value.startswith("speed "):
+            first, _, value = value.partition("\n")
+            speed = first[6:]
+        self.set("Playback", speed)
         self.steps.delete("1.0", "end")
         self.steps.insert("1.0", value)
         self.set("Preset", next((k for k, v in PRESETS.items() if v == value), "Custom"))
@@ -376,6 +307,8 @@ class Editor:
             elif mode == "Gesture":
                 mode += " " + self.val("Detail").upper().replace(" ", "")
             script = self.steps.get("1.0", "end").strip()
+            if self.val("Playback") != "Recorded":
+                script = "speed " + self.val("Playback") + "\n" + script
             parse(script)
             row = [self.val("App").lower() or "*", btn, mode, script]
             data = copy.deepcopy(self.config)
@@ -410,6 +343,59 @@ class Editor:
     def reset(self):
         if messagebox.askyesno("Restore defaults", "Replace all saved bindings with the starter set?"):
             self.commit(copy.deepcopy(DEFAULT), 0)
+
+    def templates(self):
+        w = dialog(self.root, "Browse templates")
+        label(w, f"Choose an action  •  {len(PRESETS)} templates", 14, bold=True).pack(anchor="w")
+        label(w, "Search by name, key or action. Double-click a result to use it.",
+              color=MUTED).pack(anchor="w", pady=(3, 10))
+        category = tk.StringVar(value="All categories")
+        term = tk.StringVar()
+        row = box(w)
+        row.pack(fill="x")
+        chooser = ttk.Combobox(row, textvariable=category,
+                               values=["All categories", *GROUPS], width=24, state="readonly")
+        chooser.pack(side="left")
+        search = ttk.Entry(row, textvariable=term, width=28)
+        search.pack(side="left", padx=(8, 0))
+        grid = box(w)
+        grid.pack(fill="x", pady=8)
+        items = tk.Listbox(grid, height=13, relief="flat", bg=BG, fg=INK, selectbackground=TEAL,
+                           font=("Segoe UI", 11), exportselection=False)
+        scroller = ttk.Scrollbar(grid, command=items.yview)
+        scroller.pack(side="right", fill="y")
+        items.configure(yscrollcommand=scroller.set)
+        items.pack(fill="x", expand=True)
+        tip = label(w, "", color=MUTED, wraplength=440, justify="left")
+        tip.pack(anchor="w")
+
+        def preview(event=None):
+            row = items.curselection()
+            tip.configure(text=PRESETS[items.get(row[0])].replace("\n", "  →  ") if row else "")
+
+        def show(*args):
+            items.delete(0, "end")
+            for name, value in GROUPS.get(category.get(), PRESETS).items():
+                if term.get().lower() in (name+" "+value).lower():
+                    items.insert("end", name)
+            if items.size():
+                items.selection_set(0)
+            preview()
+
+        def use(event=None):
+            row = items.curselection()
+            if row:
+                self.script(PRESETS[items.get(row[0])])
+                w.destroy()
+
+        items.bind("<<ListboxSelect>>", preview)
+        items.bind("<Double-Button-1>", use)
+        search.bind("<Return>", use)
+        term.trace_add("write", show)
+        category.trace_add("write", show)
+        button(w, "Use template", use, True).pack(pady=(12, 0))
+        show()
+        search.focus_set()
 
     def recorder(self):
         if self.service:
@@ -469,10 +455,12 @@ class Editor:
         w = dialog(self.root, "MouseChord quick guide")
         label(w, "One action per line", 15, bold=True).pack(anchor="w")
         label(w, "A preset replaces the editor. You can then add more steps.\n"
+                 "Playback Instant ignores waits. Recorded restores the original timing.\n"
                  "Save & enable applies the entire saved list. Close to exit.", justify="left").pack(anchor="w")
         examples = [
             ("switch", "Alt down, Tab down, Tab up, Alt up"),
             ("confirm", "Switch, then Enter only for a recognized persistent switcher"),
+            ("down alt  /  up alt", "Separate lines to press and release a key"),
             ("keys ctrl+shift+t", "Send a keyboard combination"),
             ("click Middle", "Click at the pointer, or use WheelUp / WheelDown"),
             ("wait 250", "Pause in milliseconds (0 to 10000)"),
@@ -533,7 +521,7 @@ def main():
         editor.load(None)
         root.update_idletasks()
         editor.exit()
-        print("Editor startup OK")
+        print(f"Editor startup OK. {len(PRESETS)} templates available.")
     else:
         root.mainloop()
         winio.close(handle)

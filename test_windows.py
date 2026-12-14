@@ -65,3 +65,39 @@ class WindowsTests(unittest.TestCase):
             self.assertEqual(send.call_args.args[0][0].data.mouse.data, 2**32 - 120)
             win.click("Forward")
             self.assertEqual([e.data.mouse.flags for e in send.call_args.args[0]], [128, 256])
+
+    def test_capture_preserves_order_and_timing(self):
+        from recorder import Capture
+        r = Capture()
+        r.key("lalt", True, 0)
+        r.key("tab", True, 20)
+        r.key("tab", False, 80)
+        r.key("lalt", False, 95)
+        r.close()
+        self.assertEqual(r.lines, ["down lalt", "wait 20", "down tab", "wait 60",
+                                   "up tab", "wait 15", "up lalt"])
+
+    def test_interrupted_capture_closes_keys(self):
+        from recorder import Capture
+        r = Capture()
+        r.key("lalt", True, 0)
+        r.key("tab", True, 20)
+        r.close()
+        self.assertEqual(r.lines[-2:], ["up tab", "up lalt"])
+
+    def test_interrupted_play_releases_modifiers(self):
+        token = threading.Event()
+        with patch.object(win, "mods", return_value=""), patch.object(win, "send") as send:
+            send.side_effect = lambda batch: token.set()
+            win.play([("down", 164), ("up", 164)], token)
+            self.assertEqual(send.call_count, 2)
+            self.assertEqual(send.call_args.args[0][0].data.key.flags, 2)
+
+    def test_saved_profile(self):
+        from mousechord import read_config, write_config, DEFAULT
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp) / "profile.json"
+            write_config(file, DEFAULT)
+            self.assertEqual(read_config(file), DEFAULT)
