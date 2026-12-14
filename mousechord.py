@@ -277,6 +277,21 @@ class Editor:
                              fg=INK, relief="flat", padx=10, pady=8, undo=True, wrap="char")
         self.steps.pack(fill="both", expand=True)
         self.steps.bind("<<Modified>>", self.edited)
+        self.compact = None
+        self.root.bind("<Configure>", self.resize)
+
+    def resize(self, event):
+        if event.widget != self.root:
+            return
+        compact = event.height < 710
+        if compact != self.compact:
+            self.compact = compact
+            for name, row in self.rows.items():
+                # Give the macro field a full line even with every optional field open.
+                self.fields[name][1].configure(padding=3 if compact else 6)
+                if row.winfo_manager() == "grid":
+                    row.grid_configure(pady=1 if compact else 3)
+            self.hint.pack_configure(pady=2 if compact else 6)
 
     def edited(self, event):
         if self.steps.edit_modified():
@@ -338,7 +353,7 @@ class Editor:
                               ("Trigger", not kb and not wheel), ("App", not kb),
                               ("Detail", mode in ("Gesture", "Chord"))):
             if visible:
-                self.rows[name].grid()
+                self.rows[name].grid(pady=1 if self.compact else 3)
             else:
                 self.rows[name].grid_remove()
         for selected, tab in self.tabs.items():

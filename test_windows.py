@@ -101,3 +101,34 @@ class WindowsTests(unittest.TestCase):
             file = Path(tmp) / "profile.json"
             write_config(file, DEFAULT)
             self.assertEqual(read_config(file), DEFAULT)
+
+    def test_focus_change_discards_delayed_taps(self):
+        from engine import Engine, DEFAULT
+        log = []
+        service = win.Runtime.__new__(win.Runtime)
+        service.context = 111
+        service.engine = Engine(DEFAULT, log.append)
+        service.engine.event("Forward", True, 0)
+        service.engine.event("Forward", False, 5)
+        service.engine.event("Back", True, 10)
+        with patch.object(win, "foreground", return_value=222):
+            service.check_focus()
+        service.engine.tick(1000)
+        self.assertTrue(service.engine.event("Back", False, 1010))
+        self.assertEqual(log, [])
+
+    def test_primary_button_can_reach_editor(self):
+        import os
+        with patch.object(win, "at_point", return_value=21), patch.object(
+                win, "pid", return_value=os.getpid()):
+            self.assertTrue(win.keep_native("Left", win.W.POINT()))
+            self.assertTrue(win.keep_native("Right", win.W.POINT()))
+            self.assertFalse(win.keep_native("Back", win.W.POINT()))
+
+    def test_tray_clicks_remain_native(self):
+        def get_class(hwnd, buf, count):
+            buf.value = "Shell_TrayWnd"
+        with patch.object(win, "at_point", return_value=21), patch.object(
+                win, "pid", return_value=0), patch.object(win, "ancestor", return_value=1), \
+                patch.object(win, "class_name", side_effect=get_class):
+            self.assertTrue(win.keep_native("Right", win.W.POINT()))

@@ -50,6 +50,8 @@ class MouseEvent(C.Structure):
 
 inject = api(user, "SendInput", UINT, UINT, C.POINTER(Input), C.c_int)
 foreground = api(user, "GetForegroundWindow", HANDLE)
+at_point = api(user, "WindowFromPoint", HANDLE, W.POINT)
+ancestor = api(user, "GetAncestor", HANDLE, HANDLE, UINT)
 class_name = api(user, "GetClassNameW", C.c_int, HANDLE, W.LPWSTR, C.c_int)
 window_pid = api(user, "GetWindowThreadProcessId", DWORD, HANDLE, C.POINTER(DWORD))
 open_process = api(kernel, "OpenProcess", HANDLE, DWORD, W.BOOL, DWORD)
@@ -84,6 +86,21 @@ def pid(hwnd):
     value = DWORD()
     window_pid(hwnd, C.byref(value))
     return value.value
+
+
+def keep_native(button, point):
+    # The first click must reach the editor/tray even when another app has focus.
+    if button not in ("Left", "Right"):
+        return False
+    target = at_point(point)
+    if not target:
+        return False
+    if pid(target) == os.getpid():
+        return True
+    buf = C.create_unicode_buffer(64)
+    class_name(ancestor(target, 2) or target, buf, len(buf))
+    return buf.value in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+                         "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland")
 
 
 def executable(process_id):
@@ -268,6 +285,8 @@ class Runtime:
         self.active = False
         self.registered = {}
         self.tid = 0
+        self.context = None
+        self.last_busy = -1000
         self.hook = self.timer = None
         self.callback = HOOK(self.mouse)
         self.thread = threading.Thread(target=self.pump, daemon=True)
@@ -294,17 +313,19 @@ class Runtime:
         if self.closing.is_set() or self.token.is_set():
             return
         try:
-            self.tasks.put_nowait((self.token, action, now()))
+            self.tasks.put_nowait((self.token, action, now(), foreground()))
         except queue.Full:
-            self.status.put(("notice", "Busy. Wait for the current macro to finish."))
+            if now() - self.last_busy >= 1000:
+                self.last_busy = now()
+                self.status.put(("notice", "Busy. Wait for the current macro to finish."))
 
     def worker(self):
         while not self.closing.is_set():
             try:
-                token, action, created = self.tasks.get(timeout=.5)
+                token, action, created, target = self.tasks.get(timeout=.5)
             except queue.Empty:
                 continue
-            if token.is_set() or now() - created > 800:
+            if token.is_set() or now() - created > 800 or foreground() != target:
                 continue
             try:
                 play(action, token)
@@ -334,6 +355,7 @@ class Runtime:
             return
         self.token = threading.Event()
         self.engine = Engine(config, self.enqueue)
+        self.context = None
         if not register(None, 1, PANIC[0] | 0x4000, PANIC[1]):
             raise RuntimeError("Ctrl+Alt+F8 is occupied. Free it before enabling bindings.")
         for index, (pair, action) in enumerate(keyboard_rules(config).items(), 2):
@@ -348,6 +370,13 @@ class Runtime:
                 raise C.WinError(C.get_last_error())
         self.active = True
         self.status.put(("active", "Listening. Ctrl + Alt + F8 pauses all bindings."))
+
+    def check_focus(self):
+        current = foreground()
+        if self.context is not None and current != self.context:
+            self.engine.cancel()
+        self.context = current
+        return current
 
     def schedule(self):
         needed = self.engine.down or self.engine.pending
@@ -372,8 +401,9 @@ class Runtime:
                         else:
                             b, pressed = decode(message, event.data)
                             if b:
-                                process = pid(foreground()) if pressed else 0
-                                if not pressed or process != os.getpid():
+                                current = self.check_focus()
+                                process = pid(current) if pressed else 0
+                                if not pressed or (process != os.getpid() and not keep_native(b, event.pt)):
                                     app = executable(process) if process and e.profiles.keys() - {"*"} else "*"
                                     blocked = e.event(b, pressed, now(), x, y, app,
                                                       mods() if pressed else "")
@@ -405,6 +435,7 @@ class Runtime:
                         elif self.active and msg.wParam in self.registered:
                             self.enqueue(self.registered[msg.wParam])
                     elif msg.message == 0x113 and self.active and msg.wParam == self.timer:
+                        self.check_focus()
                         self.engine.tick(now())
                         self.schedule()
                 except Exception as exc:

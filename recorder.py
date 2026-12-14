@@ -122,7 +122,22 @@ def record(root, accept):
                     return 1
         return winio.chain(None, code, message, address)
 
+    timer = None
+
+    def cleanup(event):
+        nonlocal handle, timer, active
+        if event.widget != w:
+            return
+        active = False
+        if handle:
+            winio.unhook(handle)
+            handle = None
+        if timer:
+            w.after_cancel(timer)
+            timer = None
+
     def monitor():
+        nonlocal timer
         if not w.winfo_exists():
             return
         if active:
@@ -131,7 +146,7 @@ def record(root, accept):
                 stop()
             else:
                 preview.set(f"{len(data.lines)} steps   •   {latest}")
-        w.after(50, monitor)
+        timer = w.after(50, monitor)
 
     def start():
         nonlocal active, handle, owner, abort, latest, deadline, data
@@ -190,6 +205,7 @@ def record(root, accept):
     pad.bind("<MouseWheel>", mouse)
     pad.bind("<FocusOut>", lambda e: stop() if active else None)
     w.bind("<Escape>", lambda e: stop())
+    w.bind("<Destroy>", cleanup)
     w.protocol("WM_DELETE_WINDOW", close)
     controls = tk.Frame(w, bg="white")
     controls.pack(pady=6)
