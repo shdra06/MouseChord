@@ -1,8 +1,6 @@
 """Capture only the client area of the isolated default editor on the CI runner."""
-import base64
 import ctypes as C
 from ctypes import wintypes as W
-import io
 import tkinter as tk
 from PIL import Image
 
@@ -32,14 +30,10 @@ api(gdi, "DeleteObject", W.BOOL, HANDLE)(bitmap)
 api(gdi, "DeleteDC", W.BOOL, HANDLE)(dest)
 api(user, "ReleaseDC", C.c_int, HANDLE, HANDLE)(hwnd, dc)
 editor.exit()
-if ok and lines:
-    preview = Image.frombytes("RGB", (width, height), bits.raw, "raw", "BGRX")
-    preview = preview.quantize(128)
-    if len(preview.getcolors()) > 30:
-        preview.save("Editor.png")
-        buf = io.BytesIO()
-        preview.thumbnail((850, 650))
-        preview.save(buf, format="PNG")
-        data = base64.b64encode(buf.getvalue()).decode()
-        for n in range(0, len(data), 2048):
-            print("UI-PREVIEW", data[n:n+2048])
+if not ok or lines != height:
+    raise RuntimeError("Could not capture editor")
+preview = Image.frombytes("RGB", (width, height), bits.raw, "raw", "BGRX")
+if len(preview.quantize(128).getcolors()) < 30:
+    raise RuntimeError("Editor preview looks blank")
+preview.save("Editor.png")
+print(f"Editor preview {width} x {height}")

@@ -175,3 +175,35 @@ class InputTests(unittest.TestCase):
         e.tick(700)
         e.event("Forward", False, 710)
         self.assertEqual(self.log, [parse("keys ctrl+t")])
+
+    def test_randomized_release_and_cancel(self):
+        """Exercise nested presses and cancellations with reproducible input."""
+        import random
+        from engine import BUTTONS, WHEEL
+        from templates import LAYOUTS
+        generator = random.Random(349087)
+        for name, layout in LAYOUTS.items():
+            with self.subTest(layout=name):
+                machine = Engine(dict(DEFAULT, rules=layout or DEFAULT["rules"]), self.log.append)
+                held = set()
+                t = 0
+                for _ in range(50000):
+                    t += generator.randint(1, 90)
+                    event = generator.choice(BUTTONS + WHEEL + ("move", "cancel", "tick"))
+                    if event == "move":
+                        machine.move(generator.randrange(1280), generator.randrange(900))
+                    elif event == "cancel":
+                        machine.cancel()
+                    elif event == "tick":
+                        machine.tick(t)
+                    else:
+                        machine.event(event, event not in held, t,
+                                      mods=generator.choice(("", "shift", "ctrl")))
+                        if event not in WHEEL:
+                            held.symmetric_difference_update([event])
+                    self.assertTrue(set(machine.down).isdisjoint(machine.swallowed))
+                    self.assertTrue(set(machine.down).union(machine.swallowed) <= held)
+                for b in held:
+                    machine.event(b, False, t+1)
+                machine.tick(t+4000)
+                self.assertFalse(machine.down or machine.pending or machine.swallowed)

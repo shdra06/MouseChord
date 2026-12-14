@@ -33,14 +33,16 @@ jobs:
           Write-Host "Verified $((Get-Item $exe).Length) bytes SHA256 $hash"
       - name: Inspect default editor rendering
         run: |
-          python -m pip install Pillow
+          python -m pip install Pillow==13.0.0
           python capture_preview.py
+          Move-Item Editor.png dist/Editor.png
       - uses: actions/upload-artifact@v4
         with:
           name: MouseChord-Windows-x64
           path: |
             dist/MouseChord.exe
             dist/SHA256SUMS.txt
+            dist/Editor.png
           if-no-files-found: error
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish preview]')
@@ -58,8 +60,8 @@ jobs:
         run: |
           sha256sum -c SHA256SUMS.txt
           tag="preview-${GITHUB_SHA:0:8}"
-          gh release create "$tag" MouseChord.exe SHA256SUMS.txt \
+          gh release create "$tag" MouseChord.exe SHA256SUMS.txt Editor.png \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "MouseChord for Windows x64 · $tag" \
-            --notes "Portable unsigned preview. Download MouseChord.exe and compare its SHA-256 with SHA256SUMS.txt. Ctrl+Alt+F8 pauses remapping. See README for setup, limitations and source build instructions."
+            --notes "Interactive button map, tray controls and optional startup at sign-in. Quit any earlier copy before opening this unsigned portable preview. Download MouseChord.exe and compare its SHA-256 with SHA256SUMS.txt. Ctrl+Alt+F8 pauses remapping. See README for setup, limitations and source build instructions."
           gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets
