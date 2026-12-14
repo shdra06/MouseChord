@@ -39,11 +39,16 @@ def main():
         root.update()
         print("Editor check", size, "map", device.winfo_width(), device.winfo_height(),
               "macro height", editor.steps.winfo_height())
-        assert editor.steps.winfo_height() >= 26
+        assert not failures, failures
+        assert editor.steps.winfo_height() >= 32
         editor.source("Keyboard")
         root.update()
         assert editor.device.target is None
-        editor.choose_button("Back")
+        with patch("mousechord.messagebox.askyesno", return_value=False):
+            editor.choose_button("Back")
+            assert editor.val("Source") == "Keyboard"
+        with patch("mousechord.messagebox.askyesno", return_value=True):
+            editor.choose_button("Back")
         root.update()
     assert not failures, failures
     editor.hide()

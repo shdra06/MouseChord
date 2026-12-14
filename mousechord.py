@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import queue
 import sys
+import tempfile
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
@@ -58,9 +59,18 @@ def write_config(path, data):
     if len(text.encode("utf-8")) > 2_000_000:
         raise ValueError("Profile exceeds 2 MB")
     path.parent.mkdir(exist_ok=True, parents=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".mousechord-", delete=False) as file:
+            tmp = Path(file.name)
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        tmp.replace(path)
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
 
 
 def label(parent, text, size=10, color=INK, bold=False, **kwargs):
@@ -92,6 +102,7 @@ def dialog(root, title):
 class Editor:
     def __init__(self, root, check=False, hidden=False):
         self.root, self.index, self.active = root, None, False
+        self.check = check
         self.config = copy.deepcopy(DEFAULT)
         self.service = self.tray = self.poll_id = None
         self.startup = tk.BooleanVar(value=False)
@@ -286,12 +297,15 @@ class Editor:
         compact = event.height < 710
         if compact != self.compact:
             self.compact = compact
+            for component in ("TCombobox", "TEntry"):
+                ttk.Style(self.root).configure(component, padding=3 if compact else 6)
             for name, row in self.rows.items():
                 # Give the macro field a full line even with every optional field open.
-                self.fields[name][1].configure(padding=3 if compact else 6)
                 if row.winfo_manager() == "grid":
                     row.grid_configure(pady=1 if compact else 3)
-            self.hint.pack_configure(pady=2 if compact else 6)
+            self.hint.pack_configure(pady=1 if compact else 6)
+            self.hint.configure(height=1 if compact else 2)
+            self.steps.configure(pady=3 if compact else 8)
 
     def edited(self, event):
         if self.steps.edit_modified():
@@ -305,7 +319,19 @@ class Editor:
             self.set("Shortcut", {"Keyboard": "ctrl+shift+j", "Mixed": "ctrl"}.get(name, ""))
             self.adapt()
 
+    def draft(self):
+        return (tuple(self.val(k) for k in self.fields if k != "Preset"),
+                self.steps.get("1.0", "end-1c"))
+
+    def may_leave(self):
+        if self.draft() == self.original:
+            return True
+        return messagebox.askyesno("Unsaved changes", "Discard changes to this binding?",
+                                   default="no", parent=self.root)
+
     def choose_button(self, name):
+        if not self.may_leave():
+            return
         rules = self.config["rules"]
         matches = [i for i, row in enumerate(rules) if not row[1].startswith("Key ")
                    and row[1].split("+")[-1] == name]
@@ -318,8 +344,11 @@ class Editor:
             self.set("Button", name)
             self.script("click " + name)
             self.adapt()
+            self.original = self.draft()
 
     def new(self):
+        if not self.may_leave():
+            return
         key = self.val("Button")
         self.load(None)
         self.set("Button", key)
@@ -328,6 +357,7 @@ class Editor:
             self.set("Trigger", next((t for t in MODES[:4] if t not in used), "Gesture"))
             self.set("Detail", "U" if self.val("Trigger") == "Gesture" else "")
         self.adapt()
+        self.original = self.draft()
 
     def val(self, name):
         return self.fields[name][0].get().strip()
@@ -401,7 +431,12 @@ class Editor:
     def selected(self, event):
         rows = self.table.selection()
         if rows and self.index != int(rows[0]):
-            self.load(int(rows[0]))
+            if self.may_leave():
+                self.load(int(rows[0]))
+            elif self.index is None:
+                self.table.selection_remove(*rows)
+            else:
+                self.table.selection_set(str(self.index))
 
     def load(self, i):
         self.index = i
@@ -425,6 +460,7 @@ class Editor:
             self.set(name, val)
         self.adapt()
         self.script(value)
+        self.original = self.draft()
 
     def duplicate(self):
         if self.index is not None:
@@ -480,7 +516,10 @@ class Editor:
         if self.index is not None and messagebox.askyesno("Remove binding", "Remove this binding?"):
             data = copy.deepcopy(self.config)
             del data["rules"][self.index]
-            self.commit(data)
+            try:
+                self.commit(data)
+            except OSError as exc:
+                messagebox.showerror("Could not remove binding", str(exc))
 
     def layouts(self):
         w = dialog(self.root, "Choose a starter layout")
@@ -507,8 +546,11 @@ class Editor:
                 config = copy.deepcopy(DEFAULT)
                 if LAYOUTS[name.get()]:
                     config["rules"] = copy.deepcopy(LAYOUTS[name.get()])
-                self.commit(config, 0)
-                w.destroy()
+                try:
+                    self.commit(config, 0)
+                    w.destroy()
+                except OSError as exc:
+                    messagebox.showerror("Could not apply layout", str(exc), parent=w)
 
         picker.bind("<<ComboboxSelected>>", show)
         show()
@@ -572,6 +614,8 @@ class Editor:
         record(self.root, self.script)
 
     def timing(self):
+        if not self.may_leave():
+            return
         w = dialog(self.root, "Timing and movement")
         entries = {}
         for key, title in (("gap", "Click window • ms"), ("hold", "Long press • ms"),
@@ -616,8 +660,11 @@ class Editor:
             text.pack(pady=10)
 
             def accept():
-                self.commit(data, 0 if data["rules"] else None)
-                w.destroy()
+                try:
+                    self.commit(data, 0 if data["rules"] else None)
+                    w.destroy()
+                except OSError as exc:
+                    messagebox.showerror("Could not save profile", str(exc), parent=w)
 
             button(w, "Replace bindings & enable", accept, True).pack()
         except Exception as exc:
@@ -744,6 +791,10 @@ class Editor:
     def exit(self):
         if self.closed:
             return
+        if not self.check and self.draft() != self.original:
+            self.show()
+            if not self.may_leave():
+                return
         self.closed = True
         if self.poll_id:
             self.root.after_cancel(self.poll_id)

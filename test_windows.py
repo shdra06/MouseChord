@@ -132,3 +132,20 @@ class WindowsTests(unittest.TestCase):
                 win, "pid", return_value=0), patch.object(win, "ancestor", return_value=1), \
                 patch.object(win, "class_name", side_effect=get_class):
             self.assertTrue(win.keep_native("Right", win.W.POINT()))
+
+    def test_atomic_save_never_overwrites_neighbor(self):
+        from mousechord import write_config, DEFAULT
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "profile.json"
+            neighbor = path.with_suffix(".tmp")
+            neighbor.write_text("existing")
+            write_config(path, DEFAULT)
+            self.assertEqual(neighbor.read_text(), "existing")
+            existing = path.read_bytes()
+            with patch.object(Path, "replace", side_effect=PermissionError("busy")):
+                with self.assertRaises(PermissionError):
+                    write_config(path, dict(DEFAULT, gap=300))
+            self.assertEqual(existing, path.read_bytes())
+            self.assertEqual(list(path.parent.glob(".mousechord-*")), [])
