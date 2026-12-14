@@ -1,0 +1,67 @@
+"""Run on a Windows runner. Never send real keys or change real displays."""
+import ctypes
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+if sys.platform == "win32":
+    import winio as win
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows native ABI")
+class WindowsTests(unittest.TestCase):
+    def test_sizes(self):
+        is64 = ctypes.sizeof(ctypes.c_void_p) == 8
+        self.assertEqual(ctypes.sizeof(win.Input), 40 if is64 else 28)
+        self.assertEqual(ctypes.sizeof(win.MouseEvent), 32 if is64 else 24)
+
+    def test_side_buttons(self):
+        self.assertEqual(win.decode(0x20b, 1 << 16), ("Back", True))
+        self.assertEqual(win.decode(0x20c, 2 << 16), ("Forward", False))
+        self.assertEqual(win.decode(0x20a, (-120 & 65535) << 16), ("WheelDown", True))
+        self.assertEqual(win.decode(0x20e, 120 << 16), ("WheelRight", True))
+
+    def test_balanced_switch(self):
+        with patch.object(win, "send") as send:
+            win.switch(False, threading.Event())
+            batch = send.call_args.args[0]
+            self.assertEqual([(e.data.key.vk, e.data.key.flags) for e in batch],
+                             [(18, 0), (9, 0), (9, 2), (18, 2)])
+
+    def test_no_enter_after_success_or_focus_change(self):
+        for panels in [[None], [17, None], [17, 18]]:
+            with patch.object(win, "keys") as keys, patch.object(win, "switcher", side_effect=panels):
+                win.switch(True, threading.Event())
+                keys.assert_called_once_with([18, 9])
+
+    def test_enter_if_switcher_persists(self):
+        with patch.object(win, "keys") as keys, patch.object(win, "mods", return_value=""), \
+                patch.object(win, "switcher", return_value=17):
+            win.switch(True, threading.Event())
+            self.assertEqual([c.args[0] for c in keys.call_args_list], [[18, 9], [13]])
+
+    def test_partial_send_releases_pressed_keys(self):
+        with patch.object(win, "inject", side_effect=[2, 1, 1]) as inject:
+            with self.assertRaises(RuntimeError):
+                win.keys([18, 9])
+            self.assertEqual(inject.call_count, 3)
+
+    def test_cancelled_playback(self):
+        token = threading.Event()
+        token.set()
+        with patch.object(win, "keys") as keys:
+            win.play([("keys", [13])], token)
+            keys.assert_not_called()
+
+    def test_unicode(self):
+        with patch.object(win, "send") as send:
+            win.type_text("a\U0001f600")
+            self.assertEqual(len(send.call_args.args[0]), 6)
+
+    def test_encoded_mouse_events(self):
+        with patch.object(win, "send") as send:
+            win.click("WheelDown")
+            self.assertEqual(send.call_args.args[0][0].data.mouse.data, 2**32 - 120)
+            win.click("Forward")
+            self.assertEqual([e.data.mouse.flags for e in send.call_args.args[0]], [128, 256])
