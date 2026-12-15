@@ -149,3 +149,50 @@ class WindowsTests(unittest.TestCase):
                     write_config(path, dict(DEFAULT, gap=300))
             self.assertEqual(existing, path.read_bytes())
             self.assertEqual(list(path.parent.glob(".mousechord-*")), [])
+
+    def test_mouse_abi_and_caps(self):
+        from mousechord.rawinput import Packet, Header, usages
+        self.assertEqual(ctypes.sizeof(Packet), ctypes.sizeof(Header)+24)
+        self.assertEqual(Packet.buttons.offset, ctypes.sizeof(Header)+4)
+
+        def fake_caps(kind, records, length, data):
+            records[0][0], records[0][6] = 9, 1
+            records[0][28], records[0][29] = 6, 8
+            records[1][0], records[1][28] = 9, 12
+            return 0
+        self.assertEqual(usages(None, fake_caps, 2), {(9,6),(9,7),(9,8),(9,12)})
+
+    def test_mouse_profile_validation(self):
+        from mousechord.editor import DEFAULT, validate
+        key = "a"*24
+        self.assertTrue(validate(dict(DEFAULT, devices={key:DEFAULT})))
+        for child in (dict(DEFAULT, devices={}), dict(DEFAULT, rules=[["*", "Key alt+j", "Tap", "noop"]])):
+            with self.assertRaises(ValueError):
+                validate(dict(DEFAULT, devices={key:child}))
+        global_key = [["*", "Key ctrl+j", "Tap", "switch"]]
+        mouse = dict(DEFAULT, rules=[["*", "Button8", "Tap", "keys ctrl+j"]])
+        with self.assertRaises(ValueError):
+            validate(dict(DEFAULT, rules=global_key, devices={key:mouse}))
+
+    def test_single_mouse_fast_path_and_hotplug(self):
+        from mousechord.devices import describe
+        from mousechord.engine import DEFAULT, parse
+        from types import SimpleNamespace
+        a, b = describe(10, "mouse-a", 3, False), describe(20, "mouse-b", 8, True)
+        service = win.Runtime.__new__(win.Runtime)
+        service.route, service.timer, service.active = None, None, True
+        events = []
+        service.enqueue = events.append
+        service.listener = SimpleNamespace(items={a.handle:a})
+        service.config = dict(DEFAULT, devices={a.key:dict(DEFAULT, rules=[["*", "Middle", "Instant", "switch"]])})
+        service.rebuild()
+        self.assertIsNone(service.route)
+        service.engine.event("Middle", True, 0)
+        self.assertEqual(events, [parse("switch")])
+        service.listener.items[b.handle] = b
+        service.rebuild()
+        self.assertEqual(set(service.route.engines), {10,20})
+        del service.listener.items[a.handle]
+        service.rebuild()
+        self.assertFalse(service.engine.event("Middle", True, 1))
+        self.assertIsNone(service.route)

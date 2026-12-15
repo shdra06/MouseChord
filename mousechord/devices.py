@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 import re
 
-from mousechord.engine import BUTTONS, WHEEL, Engine
+from mousechord.engine import WHEEL, Engine
 
 # The HID Button usage page assigns ordinal numbers, not shell positions.
 STANDARD = ("Left", "Right", "Middle", "Back", "Forward")
@@ -81,6 +81,9 @@ class Router:
                         for m in devices}
         self.intercept = {key.split("+")[-1] for e in self.engines.values()
                           for profile in e.profiles.values() for key in profile}
+        self.chords = {mode[6:] for engine in self.engines.values()
+                       for profile in engine.profiles.values() for rules in profile.values()
+                       for mode in rules if mode.startswith("Chord ")}
         self.apps = any(e.profiles.keys() - {"*"} for e in self.engines.values())
         self.waiting = deque()
         self.early = deque()
@@ -91,9 +94,10 @@ class Router:
 
     def hook(self, button, pressed, t, x, y, app, mods, allow=True, delta=0):
         if pressed:
-            if not allow or (button not in self.intercept and not any(
-                    "Chord " + button in p.rules for e in self.engines.values()
-                    for p in e.down.values())):
+            chord = button in self.chords and (self.waiting or any(
+                "Chord " + button in p.rules for e in self.engines.values()
+                for p in e.down.values()))
+            if not allow or (button not in self.intercept and not chord):
                 return False
             if button not in WHEEL:
                 self.blocked[button] = self.blocked.get(button, 0)+1
@@ -130,6 +134,12 @@ class Router:
                     continue
             else:
                 self.missed = True
+                if not down:
+                    # A missing release must never leave Hold or Repeat running.
+                    for engine in self.engines.values():
+                        engine.down.pop(b, None)
+                        engine.swallowed.discard(b)
+                        engine.pending.pop(b, None)
             if b not in WHEEL:
                 n = self.forwarded.get(b, 0)
                 if not down and not n:
@@ -156,6 +166,12 @@ class Router:
         return bool(self.waiting or any(e.down or e.pending for e in self.engines.values()))
 
     def cancel(self, stop=False):
+        if not stop:
+            for b, down, *_ in self.waiting:
+                if not down and self.forwarded.get(b):
+                    self.forwarded[b] -= 1
+                    if not self.forwarded[b]:
+                        self.native(b, False, 0)
         self.waiting.clear()
         self.early.clear()
         for e in self.engines.values():

@@ -23,6 +23,10 @@ def conflicts(rows, proposed, editing=None):
         elif app.casefold() == other.casefold() and source == key and (
                 mode == trigger or "Instant" in (mode,trigger) or {mode,trigger} == {"Hold","Repeat"}):
             found.append(i)
+    # When converting an existing tap to Instant its own row must also go.
+    # A copy to a different button leaves the source intact.
+    if found and editing is not None and editing < len(rows) and conflicts([rows[editing]], proposed):
+        found = sorted([*found, editing])
     return found
 
 
@@ -54,5 +58,7 @@ def keywords(script):
     action = script.partition("\n")[2] if script.startswith("speed ") else script
     alias = {"confirm": "alt tab enter switch apps windows",
              "switch": "alt tab previous window multitask"}
+    if action.startswith("light "):
+        return "display brightness " + ("decrease lower down dim" if "-" in action else "increase raise up brighter")
     groups = " ".join(g for g, items in GROUPS.items() if action in items.values())
     return groups + " " + alias.get(action, "")

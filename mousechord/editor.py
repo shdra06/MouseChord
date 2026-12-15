@@ -523,13 +523,12 @@ class Editor:
             self.index = None
             self.table.selection_remove(*self.table.selection())
             self.title.configure(text="New binding")
-
             self.preview_clash()
 
     def device_list(self, devices):
         self.connected = {m.key: m for m in devices}
         self.keys = ["", *self.connected]
-        names = [f"All mice  ·  {len(self.connected)} connected"]
+        names = [f"All mice  ·  {len(self.connected)} connected" if devices else "All mice  ·  Shared profile"]
         names.extend(m.caption for m in self.connected.values())
         if self.scope and self.scope not in self.connected:
             self.keys.append(self.scope)
@@ -546,7 +545,12 @@ class Editor:
             available = tuple(dict.fromkeys(b for m in self.connected.values() for b in m.controls))
         self.controls = available or BUTTONS + WHEEL
         self.fields["Button"][1].configure(values=self.controls)
+        if self.val("Trigger") == "Chord":
+            self.fields["Detail"][1].configure(values=self.controls)
         self.device.configure_mouse(self.controls, self.seen.get(self.scope, ()))
+        if hasattr(self, "original"):
+            self.device.select(self.device.target, self.config["rules"])
+            self.preview_clash()
         self.tabs["Keyboard"].configure(state="disabled" if self.scope else "normal")
         self.reset_button.configure(state="normal" if self.scope in self.profiles else "disabled")
 
@@ -557,9 +561,8 @@ class Editor:
             self.devices.current(self.keys.index(self.scope))
             return
         self.scope = key
-        self.devices.current(self.keys.index(key))
         self.config = self.profiles.get(key, mouse_only(self.shared)) if key else self.shared
-        self.map_controls()
+        self.device_list(list(self.connected.values()))
         self.filter.set("")
         self.refresh()
         first = next((i for i,row in enumerate(self.config["rules"])
@@ -588,7 +591,12 @@ class Editor:
     def identify(self):
         if self.service and self.service.listener:
             self.service.identify()
-            self.message.set("Move the mouse you want to edit within six seconds.")
+            prompt = "Move the mouse you want to edit within six seconds."
+            self.message.set(prompt)
+            def expired():
+                if self.message.get() == prompt:
+                    self.message.set("No mouse reported movement. Try Identify again.")
+            self.root.after(6250, expired)
         else:
             self.message.set("Device identification is unavailable. Shared mappings still work.")
 
@@ -601,6 +609,8 @@ class Editor:
             self.device.seen.add(name)
             if name.startswith("Button"):
                 self.device.itemconfigure("text"+name, fill=MINT, text="B"+name[6:]+" •")
+                if self.val("Button") == name:
+                    self.preview_clash()
         if name not in ("Left","Right") and self.root.state() == "normal":
             self.message.set(f"{self.connected[key].name[:25]} · {key[:5]}   /   {name}")
 
@@ -651,7 +661,14 @@ class Editor:
             self.hint.configure(fg="#98430b", text=f"Already assigned · {title(old[3])[:30]}{extra}")
             self.save_button.configure(text="Review conflict…")
         else:
-            self.hint.configure(fg=MUTED,text=self.tip.splitlines()[0] if self.compact else self.tip)
+            tip = self.tip
+            button_name = self.val("Button")
+            if self.val("Source") != "Keyboard":
+                if self.connected and button_name not in self.controls:
+                    tip = f"{button_name} is absent from this map. Choose an available button."
+                elif button_name.startswith("Button") and button_name not in self.device.seen:
+                    tip = "Unconfirmed input. Press this button to test its signal."
+            self.hint.configure(fg=MUTED, text=tip.splitlines()[0] if self.compact else tip)
             self.save_button.configure(text="Save & enable")
 
     def resolve(self, hits, row):
@@ -669,15 +686,26 @@ class Editor:
         entries.selection_set(0)
         label(w,"New assignment",color=MUTED,bold=True).pack(anchor="w", pady=(12,4))
         label(w,summary(row),bold=True,wraplength=575,justify="left").pack(anchor="w")
+        compare = box(w)
+        compare.pack(fill="both", expand=True, pady=8)
+        compare.columnconfigure((0,1), weight=1, uniform="steps")
+        compare.rowconfigure(1, weight=1)
+        def panel(column, caption):
+            label(compare, caption, color=TEAL, bold=True).grid(row=0, column=column, sticky="w")
+            field = tk.Text(compare,height=6,width=32,bg=BG,relief="flat",wrap="word",padx=10,pady=8)
+            field.grid(row=1,column=column,sticky="nsew",padx=(0,6) if not column else (0,0))
+            return field
+        details = panel(0,"Current steps")
+        proposed = panel(1,"Proposed steps")
+        proposed.insert("1.0",row[-1])
+        proposed.configure(state="disabled")
         def describe(event=None):
             pos = entries.curselection() or (0,)
             existing = self.config["rules"][hits[pos[0]]]
             details.configure(state="normal")
             details.delete("1.0","end")
-            details.insert("1.0",existing[-1]+"\n\nProposed steps\n"+row[-1])
+            details.insert("1.0",existing[-1])
             details.configure(state="disabled")
-        details = tk.Text(w,height=6, width=64, bg=BG, relief="flat", wrap="word", padx=10,pady=8)
-        details.pack(fill="x",pady=8)
         entries.bind("<<ListboxSelect>>",describe)
         describe()
         reason = ("Instant uses the entire button. It cannot share other triggers." if
@@ -685,8 +713,9 @@ class Editor:
                   "Hold and Repeat share a timer." if self.config["rules"][hits[0]][2]!=row[2] else
                   "Only one action can use this trigger in the same app.")
         label(w,reason, color=MUTED).pack(anchor="w")
-        if self.index is not None:
-            label(w, "Replacing keeps the original row you started from.",color=MUTED).pack(anchor="w")
+        if self.index is not None and self.index not in hits:
+            original = self.config["rules"][self.index]
+            label(w, f"Keeping {original[1]} · {original[2]} unchanged.",color=MUTED).pack(anchor="w")
         answer = []
         entries_index = [0]
         def done(value):
@@ -697,7 +726,8 @@ class Editor:
         bar.pack(fill="x",pady=(14,0))
         button(bar,"Keep editing",w.destroy).pack(side="left")
         button(bar,"View existing",lambda:done("view")).pack(side="left",padx=6)
-        button(bar,f"Replace {len(hits)} & enable",lambda:done("replace"),True).pack(side="right")
+        action = "Replace & enable" if len(hits) == 1 else f"Replace all {len(hits)} & enable"
+        button(bar,action,lambda:done("replace"),True).pack(side="right")
         w.bind("<Escape>",lambda e:w.destroy())
         self.root.wait_window(w)
         if answer == ["view"] and self.may_leave():
@@ -740,7 +770,10 @@ class Editor:
         self.apply()
 
     def delete(self):
-        if self.index is not None and messagebox.askyesno("Remove binding", "Remove this binding?"):
+        if self.index is None:
+            return
+        app, btn, trigger, script = self.config["rules"][self.index]
+        if messagebox.askyesno("Remove binding", f"Remove {btn} · {trigger} in {app if app!='*' else 'all apps'}?\n{title(script)}"):
             data = copy.deepcopy(self.config)
             del data["rules"][self.index]
             try:
@@ -749,6 +782,8 @@ class Editor:
                 messagebox.showerror("Could not remove binding", str(exc))
 
     def layouts(self):
+        if not self.may_leave():
+            return
         w = dialog(self.root, "Choose a starter layout")
         label(w, "Starter layouts", 15, bold=True).pack(anchor="w")
         label(w, "Replaces this mouse’s bindings and timing. Keyboard shortcuts stay global." if self.scope else
@@ -891,6 +926,8 @@ class Editor:
                 messagebox.showerror("Could not export", str(exc))
 
     def import_file(self):
+        if not self.may_leave():
+            return
         path = filedialog.askopenfilename(filetypes=[("MouseChord profiles", "*.json")])
         if not path:
             return
@@ -899,6 +936,8 @@ class Editor:
             w = dialog(self.root, "Review before enabling")
             label(w, "Only import profiles you trust. Actions can open files and send input.",
                   bold=True).pack()
+            if "devices" in data and not self.scope:
+                label(w, "This backup replaces shared bindings and all saved mouse profiles.", color=MUTED).pack()
             text = tk.Text(w, width=76, height=18, wrap="word")
             text.insert("1.0", json.dumps(data, indent=2, ensure_ascii=False))
             text.configure(state="disabled")
@@ -918,7 +957,9 @@ class Editor:
     def help(self):
         w = dialog(self.root, "MouseChord quick guide")
         label(w, "One action per line", 15, bold=True).pack(anchor="w")
-        label(w, "A preset replaces the editor. You can then add more steps.\n"
+        label(w, "Identify a mouse by moving it. All mice contains global keyboard shortcuts.\n"
+                 "Ctrl+K searches presets. Ctrl+F finds your saved bindings.\n"
+                 "A preset replaces the editor. You can then add more steps.\n"
                  "Playback Instant ignores waits. Recorded restores the original timing.\n"
                  "Save & enable applies the entire saved list. Close to hide. Quit exits.", justify="left").pack(anchor="w")
         examples = [

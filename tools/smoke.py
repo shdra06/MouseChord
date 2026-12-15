@@ -73,9 +73,26 @@ def main():
     editor.script("switch")
     root.update()
     assert "Review" in editor.save_button["text"]
-    with patch("mousechord.editor.write_config") as write, patch.object(editor, "resolve", return_value=True):
+    def review():
+        window = root.grab_current()
+        if window is None:
+            failures.append("Missing conflict review")
+            return
+        try:
+            rows = next(w for w in window.winfo_children() if isinstance(w, tk.Listbox))
+            assert "Forward in browser" in rows.get(0)
+            children = [w for frame in window.winfo_children() for w in frame.winfo_children()]
+            panels = [w.get("1.0", "end-1c") for w in children if isinstance(w, tk.Text)]
+            assert panels == ["keys browserforward", "switch"], panels
+            next(w for w in children if isinstance(w, tk.Button) and w["text"] == "Replace & enable").invoke()
+        finally:
+            if window.winfo_exists():
+                window.destroy()
+    root.after(150, review)
+    with patch("mousechord.editor.write_config") as write, patch("mousechord.editor.messagebox.showerror") as error:
         editor.save()
-        assert write.called
+        assert not error.called, error.call_args
+        assert write.called, failures
         assert editor.config["rules"][0] == DEFAULT["rules"][0]
         assert editor.config["rules"][2][-1] == "switch"
         assert editor.shared["rules"][2][-1] == "keys browserforward"
@@ -108,8 +125,12 @@ def main():
     for w in root.winfo_children():
         if isinstance(w, tk.Toplevel):
             w.destroy()
-    editor.templates()
+    editor.templates("alt tab enter")
     root.update()
+    window = root.grab_current()
+    results = next(w for frame in window.winfo_children() for w in frame.winfo_children()
+                   if isinstance(w, tk.Listbox))
+    assert results.get(0) == "Switch + guarded Enter"
     for w in root.winfo_children():
         if isinstance(w, tk.Toplevel):
             w.destroy()
@@ -120,6 +141,23 @@ def main():
         if isinstance(w, tk.Toplevel):
             w.destroy()
     editor.exit()
+
+    for scale in (1.25, 1.5):
+        with patch("mousechord.editor.scale_for", return_value=scale):
+            root = tk.Tk()
+            root.report_callback_exception = lambda kind, exc, tb: failures.append(str(exc))
+            editor = Editor(root, check=True)
+            root.geometry(f"{int(960*scale)}x{int(632*scale)}")
+            editor.device_list([many])
+            editor.source("Mixed")
+            editor.set("Trigger", "Gesture")
+            editor.adapt()
+            root.update()
+            assert editor.steps.winfo_height() >= 32, editor.steps.winfo_height()
+            assert "Button6" in editor.device.points
+            assert not failures, failures
+            editor.exit()
+    print("Scaled editor layouts OK")
 
     # CI only, short-lived hook with all outputs disabled.
     if os.environ.get("GITHUB_ACTIONS") == "true":

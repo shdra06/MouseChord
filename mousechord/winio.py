@@ -321,32 +321,40 @@ class Runtime:
 
     def rebuild(self):
         if self.route:
-            self.route.cancel(stop=True)
-        self.route = None
-        if not self.active or not self.listener or not self.listener.items:
+            old, self.route = self.route, None
+            old.cancel(stop=True)
+        if not self.active:
             return
-        config = self.engine.c
-        mice = list(self.listener.items.values())
-        # Keep the old single-mouse fast path unless native source info is needed.
-        if len(mice) > 1 or config.get("devices") or any(
-                r[1].split("+")[-1].startswith("Button") for r in config["rules"]):
+        mice = list(self.listener.items.values()) if self.listener else []
+        config = self.config
+        if len(mice) == 1:
+            config = config.get("devices", {}).get(mice[0].key, config)
+        self.engine = Engine(config, self.enqueue)
+        if len(mice) > 1:
             self.route = Router(config, mice, self.enqueue, forward)
+        self.schedule()
 
     def raw_button(self, mouse, button, pressed, t):
-        if pressed and t-self.last_seen >= 80:
+        if pressed and (button not in WHEEL or t-self.last_seen >= 80):
             self.last_seen = t
             self.status.put(("observed", (mouse.key, button)))
         route = self.route
-        if not route or not self.active:
+        if not self.active or not (route or button.startswith("Button")):
             return
         current = self.check_focus()
         if button.startswith("Button"):
             process = pid(current)
             if not pressed or process != os.getpid():
-                app = executable(process) if route.apps else "*"
-                pos = route.position.get(mouse.handle, (0, 0))
-                route.engines[mouse.handle].event(button, pressed, t, *pos, app, mods())
-        elif button in route.intercept or route.waiting:
+                engine = route.engines[mouse.handle] if route else self.engine
+                app = executable(process) if engine.profiles.keys() - {"*"} else "*"
+                if route:
+                    pos = route.position.get(mouse.handle, (0, 0))
+                else:
+                    point = W.POINT()
+                    user.GetCursorPos(C.byref(point))
+                    pos = point.x, point.y
+                engine.event(button, pressed, t, *pos, app, mods())
+        elif button in route.intercept or button in route.chords or route.waiting:
             route.raw(mouse.handle, button, pressed, t)
         self.schedule()
 
@@ -416,6 +424,7 @@ class Runtime:
             self.status.put(("paused", "Paused. Native buttons restored."))
             return
         self.token = threading.Event()
+        self.config = config
         self.engine = Engine(config, self.enqueue)
         self.context = None
         if not register(None, 1, PANIC[0] | 0x4000, PANIC[1]):
