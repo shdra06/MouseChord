@@ -1,0 +1,15 @@
+name: Feature request
+description: Suggest a new action or improvement
+title: "[Feature] "
+body:
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: Share a concrete example, such as a button combination and expected action.
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Which current options have you tried?

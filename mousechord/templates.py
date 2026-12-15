@@ -1,5 +1,5 @@
 """Starter actions. Keep names unique so users can find them by typing."""
-from engine import PRESETS
+from mousechord.engine import PRESETS
 
 GROUPS = {
     "Switching & windows": {

@@ -4,8 +4,8 @@ from ctypes import wintypes as W
 import tkinter as tk
 from PIL import Image
 
-from mousechord import Editor
-from winio import user, api, HANDLE
+from mousechord.editor import Editor
+from mousechord.winio import user, api, HANDLE
 
 root = tk.Tk()
 editor = Editor(root, check=True)

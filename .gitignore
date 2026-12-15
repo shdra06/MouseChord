@@ -5,3 +5,4 @@ build/
 dist/
 .venv/
 bindings.json
+Editor.png

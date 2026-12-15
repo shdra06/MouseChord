@@ -5,8 +5,8 @@ from ctypes import wintypes as W
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-import winio
-from engine import SPEEDS, VK, parse
+from mousechord import winio
+from mousechord.engine import SPEEDS, VK, parse
 
 
 class KeyEvent(C.Structure):

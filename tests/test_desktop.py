@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 if sys.platform == "win32":
-    import desktop
+    from mousechord import desktop
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows notification area")

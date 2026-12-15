@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 
-from engine import Engine, MODS, PANIC, VK, WHEEL, keyboard_rules, shortcut
+from mousechord.engine import Engine, MODS, PANIC, VK, WHEEL, keyboard_rules, shortcut
 
 user = C.WinDLL("user32", use_last_error=True)
 kernel = C.WinDLL("kernel32", use_last_error=True)

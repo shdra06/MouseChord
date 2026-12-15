@@ -5,10 +5,10 @@ import tracemalloc
 import tkinter as tk
 from unittest.mock import patch
 
-import winio
-from engine import DEFAULT, Engine
-from mousechord import Editor
-from recorder import record
+from mousechord import winio
+from mousechord.engine import DEFAULT, Engine
+from mousechord.editor import Editor
+from mousechord.recorder import record
 
 
 def main():
@@ -44,18 +44,18 @@ def main():
         editor.source("Keyboard")
         root.update()
         assert editor.device.target is None
-        with patch("mousechord.messagebox.askyesno", return_value=False):
+        with patch("mousechord.editor.messagebox.askyesno", return_value=False):
             editor.choose_button("Back")
             assert editor.val("Source") == "Keyboard"
-        with patch("mousechord.messagebox.askyesno", return_value=True):
+        with patch("mousechord.editor.messagebox.askyesno", return_value=True):
             editor.choose_button("Back")
         root.update()
     assert not failures, failures
     editor.hide()
     root.update()
     assert root.state() != "withdrawn", "Missing tray must keep editor reachable"
-    with patch("desktop.notify", return_value=True):
-        import desktop
+    with patch("mousechord.desktop.notify", return_value=True):
+        from mousechord import desktop
         editor.tray = desktop.Tray()
         editor.hide()
         root.update()

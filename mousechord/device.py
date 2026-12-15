@@ -1,7 +1,7 @@
 """Scalable mouse control. Shapes, leaders and text share the same click targets."""
 import tkinter as tk
 
-from engine import BUTTONS, WHEEL
+from mousechord.engine import BUTTONS, WHEEL
 
 PANEL = "#15182b"
 LILAC = "#aaa1ff"

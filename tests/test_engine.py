@@ -1,5 +1,5 @@
 import unittest
-from engine import Engine, DEFAULT, parse, compile_rules, PRESETS
+from mousechord.engine import Engine, DEFAULT, parse, compile_rules, PRESETS
 
 
 class InputTests(unittest.TestCase):
@@ -134,20 +134,20 @@ class InputTests(unittest.TestCase):
                 parse(script)
 
     def test_template_library(self):
-        from templates import ACTIONS
+        from mousechord.templates import ACTIONS
         self.assertGreaterEqual(len(ACTIONS), 120)
         for name, script in ACTIONS.items():
             with self.subTest(name=name):
                 parse(script)
 
     def test_starter_layouts(self):
-        from templates import LAYOUTS
+        from mousechord.templates import LAYOUTS
         for name, layout in LAYOUTS.items():
             with self.subTest(layout=name):
                 compile_rules(dict(DEFAULT, rules=layout or DEFAULT["rules"]))
 
     def test_layout_instant_press(self):
-        from templates import LAYOUTS
+        from mousechord.templates import LAYOUTS
         config = dict(DEFAULT, rules=LAYOUTS["Instant app switch"])
         e = Engine(config, self.log.append)
         self.assertTrue(e.event("Back", True, 0))
@@ -179,8 +179,8 @@ class InputTests(unittest.TestCase):
     def test_randomized_release_and_cancel(self):
         """Exercise nested presses and cancellations with reproducible input."""
         import random
-        from engine import BUTTONS, WHEEL
-        from templates import LAYOUTS
+        from mousechord.engine import BUTTONS, WHEEL
+        from mousechord.templates import LAYOUTS
         generator = random.Random(349087)
         for name, layout in LAYOUTS.items():
             with self.subTest(layout=name):

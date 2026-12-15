@@ -1,4 +1,4 @@
-"""MouseChord for Windows. Run with python mousechord.py."""
+"""MouseChord for Windows. Run with python -m mousechord."""
 import copy
 import json
 import os
@@ -9,13 +9,13 @@ import tempfile
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-from engine import (BUTTONS, DEFAULT, MODES, MODS, SPEEDS, WHEEL,
+from mousechord.engine import (BUTTONS, DEFAULT, MODES, MODS, SPEEDS, WHEEL,
                     compile_rules, parse)
-import winio
-import desktop
-from device import DeviceMap, MINT, PANEL, pill
-from recorder import record
-from templates import ACTIONS as PRESETS, GROUPS, LAYOUTS
+from mousechord import winio
+from mousechord import desktop, __version__
+from mousechord.device import DeviceMap, MINT, PANEL, pill
+from mousechord.recorder import record
+from mousechord.templates import ACTIONS as PRESETS, GROUPS, LAYOUTS
 
 HOME = Path(os.environ["LOCALAPPDATA"]) / "MouseChord"
 CONFIG = HOME / "bindings.json"
@@ -108,7 +108,7 @@ class Editor:
         self.startup = tk.BooleanVar(value=False)
         self.closed = False
         self.message = tk.StringVar(value="Starting…")
-        root.title("MouseChord  •  Windows")
+        root.title(f"MouseChord  •  {__version__}")
         root.configure(bg=BG)
         root.option_add("*Font", "{Segoe UI} -13")
         width = min(1170, max(960, root.winfo_screenwidth()-48))

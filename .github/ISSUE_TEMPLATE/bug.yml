@@ -1,0 +1,31 @@
+name: Bug report
+description: Report an unexpected result in MouseChord
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: Keep personal macros and private paths out of reports. See the security policy for vulnerabilities.
+  - type: input
+    id: version
+    attributes:
+      label: MouseChord version and Windows build
+      placeholder: MouseChord 1.0.0 on Windows 11
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Mouse model and other remapping software
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the selected layout, trigger, timing and target app.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true

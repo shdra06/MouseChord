@@ -1,17 +1,17 @@
 # Verification and release notes
 
-MouseChord is a Windows preview. A green workflow checks the specific revision it ran on. Use the [Actions history](https://github.com/shdra06/MouseChord/actions/workflows/windows.yml) to find its log.
+A green workflow checks the specific revision it ran on. Use the [Actions history](https://github.com/shdra06/MouseChord/actions/workflows/windows.yml) to find its log.
 
 ## Automated checks
 
 | Check | Evidence | Scope |
 | --- | --- | --- |
-| Engine tests | [test_engine.py](test_engine.py) | Tap timing, ordered chords, gestures, mixed inputs, profile overrides, hotkey conflict checks, templates and layouts. A fixed seed exercises 50,000 simulated events per layout to check that cancelled or released buttons clear their state |
-| Windows tests | [test_windows.py](test_windows.py) | Structure sizes, button decoding, mocked SendInput order and partial failure, switcher focus changes, interrupted macros and settings round-trip |
-| Desktop tests | [test_desktop.py](test_desktop.py) | Native notification window and icon handles, simulated Explorer restarts and missing tray, quoted startup paths and mocked registry operations |
-| Editor check | [mousechord.py](mousechord.py) with `--check` | Opens a hidden editor, loads defaults and exits without installing hooks |
-| Smoke test | [smoke.py](smoke.py) | Selects all nine map controls at 960×632 and 1170×810, checks compact macro editing, unsaved changes and tray restore, opens dialogs and simulates 25,000 engine taps. On the CI runner it also attaches and detaches a mouse hook and hotkeys with output disabled |
-| Package | [Windows checks](.github/workflows/windows.yml) | Starts the frozen program with `--check`, validates its exit code and records file size and SHA-256 |
+| Engine tests | [test_engine.py](../tests/test_engine.py) | Tap timing, ordered chords, gestures, mixed inputs, profile overrides, hotkey conflict checks, templates and layouts. A fixed seed exercises 50,000 simulated events per layout to check that cancelled or released buttons clear their state |
+| Windows tests | [test_windows.py](../tests/test_windows.py) | Structure sizes, button decoding, mocked SendInput order and partial failure, switcher focus changes, interrupted macros and settings round-trip |
+| Desktop tests | [test_desktop.py](../tests/test_desktop.py) | Native notification window and icon handles, simulated Explorer restarts and missing tray, quoted startup paths and mocked registry operations |
+| Editor check | [Editor](../mousechord/editor.py) with `--check` | Opens a hidden editor, loads defaults and exits without installing hooks |
+| Smoke test | [smoke.py](../tools/smoke.py) | Selects all nine map controls at 960×632 and 1170×810, checks compact macro editing, unsaved changes and tray restore, opens dialogs and simulates 25,000 engine taps. On the CI runner it also attaches and detaches a mouse hook and hotkeys with output disabled |
+| Package | [Windows checks](../.github/workflows/windows.yml) | Starts the frozen program with `--check`, validates its exit code and records file size and SHA-256 |
 
 The stress test measures the state machine with a counting callback. It cannot establish end-to-end switch latency, total resident memory, CPU use on a high-polling mouse or physical click reliability. Its allocation counter covers only traced Python allocations during the loop.
 

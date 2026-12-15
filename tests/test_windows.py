@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 if sys.platform == "win32":
-    import winio as win
+    from mousechord import winio as win
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows native ABI")
@@ -67,7 +67,7 @@ class WindowsTests(unittest.TestCase):
             self.assertEqual([e.data.mouse.flags for e in send.call_args.args[0]], [128, 256])
 
     def test_capture_preserves_order_and_timing(self):
-        from recorder import Capture
+        from mousechord.recorder import Capture
         r = Capture()
         r.key("lalt", True, 0)
         r.key("tab", True, 20)
@@ -78,7 +78,7 @@ class WindowsTests(unittest.TestCase):
                                    "up tab", "wait 15", "up lalt"])
 
     def test_interrupted_capture_closes_keys(self):
-        from recorder import Capture
+        from mousechord.recorder import Capture
         r = Capture()
         r.key("lalt", True, 0)
         r.key("tab", True, 20)
@@ -94,7 +94,7 @@ class WindowsTests(unittest.TestCase):
             self.assertEqual(send.call_args.args[0][0].data.key.flags, 2)
 
     def test_saved_profile(self):
-        from mousechord import read_config, write_config, DEFAULT
+        from mousechord.editor import read_config, write_config, DEFAULT
         from pathlib import Path
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as tmp:
@@ -103,7 +103,7 @@ class WindowsTests(unittest.TestCase):
             self.assertEqual(read_config(file), DEFAULT)
 
     def test_focus_change_discards_delayed_taps(self):
-        from engine import Engine, DEFAULT
+        from mousechord.engine import Engine, DEFAULT
         log = []
         service = win.Runtime.__new__(win.Runtime)
         service.context = 111
@@ -134,7 +134,7 @@ class WindowsTests(unittest.TestCase):
             self.assertTrue(win.keep_native("Right", win.W.POINT()))
 
     def test_atomic_save_never_overwrites_neighbor(self):
-        from mousechord import write_config, DEFAULT
+        from mousechord.editor import write_config, DEFAULT
         from pathlib import Path
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as tmp:

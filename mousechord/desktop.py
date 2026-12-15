@@ -7,7 +7,7 @@ import subprocess
 import sys
 import winreg
 
-from winio import HANDLE, LP, PTR, api, get_module, user
+from mousechord.winio import HANDLE, LP, PTR, api, get_module, user
 
 RUN = r"Software\Microsoft\Windows\CurrentVersion\Run"
 NAME = "MouseChord"
@@ -22,7 +22,7 @@ def startup_command():
         pythonw = exe.with_name("pythonw.exe")
         if pythonw.is_file():
             args[0] = str(pythonw)
-        args.append(str(Path(__file__).resolve().with_name("mousechord.py")))
+        args.append(str(Path(__file__).resolve().parent.parent / "launch.pyw"))
     return subprocess.list2cmdline([*args, "--tray"])
 
 
@@ -92,7 +92,7 @@ def show_existing():
     return bool(hwnd and signal(hwnd, RESTORE, 0, 0))
 
 
-def icon(active):
+def icon_pixels(active):
     # Bottom-up 32-bit BGRA circle with a divided mouse silhouette.
     pixels = bytearray()
     for y in reversed(range(32)):
@@ -103,7 +103,11 @@ def icon(active):
                 if y not in (14, 15) and (y > 15 or x not in (15, 16)):
                     color = (255, 255, 255, 255)
             pixels.extend(color if r <= 237 else (0, 0, 0, 0))
-    return new_icon(get_module(None), 32, 32, 1, 32, bytes(128), bytes(pixels))
+    return bytes(pixels)
+
+
+def icon(active):
+    return new_icon(get_module(None), 32, 32, 1, 32, bytes(128), icon_pixels(active))
 
 
 class Tray:
