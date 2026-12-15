@@ -10,6 +10,24 @@ Select a button on the illustration or its label. A green dot marks an assigned 
 - For a button with multiple bindings, the map opens its primary mapping first. Use the list below to edit a specific hold, gesture, app or chord. **+ New** starts another binding for the selected control.
 - **Mouse**, **Keyboard** and **Mixed** expose only the relevant fields. Selecting a different mapping warns before discarding unsaved changes.
 
+## Device detection and profiles
+
+1. Plug in your mice. Open the selector above the diagram. **All mice** combines available controls and edits the shared profile. When discovery is unavailable it shows the standard controls for offline editing.
+2. Choose a device by its name and short identifier. If two mice look identical, click **Identify**, then move the mouse you want within six seconds. Windows may list a touchpad, receiver or virtual pointer as another mouse.
+3. Choose a control and save. The first save copies shared mouse bindings and timing into that mouse's own profile. Changes to **All mice** then leave this profile alone. Keyboard-only shortcuts stay global. **Mixed** works in either scope.
+4. Select **Use shared** to remove the selected mouse's custom profile after confirmation. Unplugging a mouse keeps its profile. Reconnecting it restores the profile if Windows reports the same device path. A new USB port or pairing can change that path.
+
+The diagram represents the inputs Windows reports. Button numbers do not describe the physical positions of extra controls. A green dot beside a numbered control such as **B6** means MouseChord has observed its signal this session. Some drivers advertise buttons that never send distinct events. To check, pause, leave the editor open and press the button. If it never registers, try assigning it an unused keyboard shortcut in your mouse software and binding that shortcut in **All mice → Keyboard**. Buttons with no distinct Windows signal cannot be independently mapped. A receiver that combines mice into one Windows input cannot be split here.
+
+**Export** from All mice backs up the shared layout and device profiles. Device identifiers are truncated hashes of Windows paths. A single-device export contains just its mouse bindings and timing. Import a full backup in All mice to replace all profiles, or import a single layout with a specific mouse selected. Keep a backup before importing or changing layouts.
+
+## Find or change an action
+
+- Open **Search presets** with **Ctrl+K** or start typing in the Preset field. Search `alt tab enter`, `brightness up`, a combination such as `ctrl shift t`, or part of a category name. Press Enter to use the first result. Review the steps before saving.
+- Use **Ctrl+F** in the editor to filter saved bindings in this profile. Try `forward triple`, `chrome.exe` or part of a macro. Escape clears the filter.
+- **Review conflict** appears if a trigger is occupied. Select a current row to compare its steps with the proposed steps. **Keep editing** preserves your draft. **View existing** opens the current row after any unsaved changes are confirmed. **Replace & enable** updates the destination. Changing Back to an occupied Forward tap and approving replacement keeps Back unchanged.
+- **Instant** takes over a button for the selected app and modifiers. **Hold** and **Repeat** use the same timer. Review all affected rows before using **Replace all**. To keep both actions, choose another trigger, modifier or app. An app-specific rule takes precedence over the matching shared button inside that app.
+
 ## System tray and startup
 
 | Action | Result |
@@ -47,7 +65,7 @@ A normal switch sends Alt down, Tab down, Tab up and **Alt up** in one Windows S
 
 ## Make a binding
 
-Use **+ New** or select a row to edit. Choose the source, pick an action from **Browse templates**, then click **Save & enable**. A template replaces the current steps. The text box shows what will run.
+Use **+ New** or select a row to edit. Choose the source, pick an action from **Search presets**, then click **Save & enable**. A template replaces the current steps. The text box shows what will run.
 
 | Source | Example | Behavior |
 | --- | --- | --- |
@@ -68,7 +86,7 @@ Mouse and mixed bindings can coexist with keyboard shortcuts. Keyboard triggers 
 - **Gesture** accepts 1–12 directional letters. For `UR`, hold the button, move up at least 48 pixels, then right, then release. The dominant axis wins. An unmatched gesture is consumed.
 - **Timing** adjusts click window, hold threshold, repeat interval and gesture distance.
 
-Trigger inputs include Left, Right, Middle, Back, Forward and four wheel directions. Wheel inputs use Tap or act as the second input of a chord. A mapped button intercepts its native down/up events. Missing tap bindings can replay a click on release. Avoid remapping Left or Right if you need native dragging or selection.
+Trigger inputs can include Left, Right, Middle, Back, Forward, additional numbered buttons, scroll and tilt. Wheel inputs use Tap or act as the second input of a chord. A mapped button intercepts its native down/up events. Missing tap bindings can replay a click on release. Avoid remapping Left or Right if you need native dragging or selection.
 
 ## Record Alt+Tab or a longer macro
 
@@ -109,6 +127,6 @@ Use up to 200 steps. See [engine.py](../mousechord/engine.py) for key names. Ins
 
 - Bindings live in `%LOCALAPPDATA%\MouseChord\bindings.json` as plain text. Export and import JSON for backups. Review every imported step. A profile can open programs, type text and click.
 - Global keyboard triggers use Windows RegisterHotKey. A temporary keyboard hook is used only while capturing in the recorder. Mouse mappings use a low-level mouse hook. No telemetry, auto-updater or background service is included.
-- The app sees standard Windows mouse events across devices. Proprietary extra buttons, separate profiles per physical mouse, games using raw input and elevated windows may behave differently. Disable competing remaps for the same button. A vendor tool may be able to expose an extra button as a keyboard shortcut.
+- MouseChord uses Windows Raw Input to identify mice and a hook to intercept candidate buttons. With multiple devices it matches input by edge and timing. Nearly simultaneous identical edges can be ambiguous. When the source packet is missing, it passes through a native input after a short timeout. Games reading raw input, proprietary controls and elevated apps may behave differently. Disable competing remaps for the same button. A vendor tool may be able to expose an extra button as a keyboard shortcut.
 - Brightness uses Windows WMI through a fixed PowerShell command on demand. Many external displays do not support this. There is no DDC/CI support in this release.
 - Test in a disposable document first. Pause cancels pending playback but cannot undo an action already sent. To reset a broken configuration, exit MouseChord and rename the settings file.

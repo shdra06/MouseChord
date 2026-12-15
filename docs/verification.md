@@ -7,10 +7,11 @@ A green workflow checks the specific revision it ran on. Use the [Actions histor
 | Check | Evidence | Scope |
 | --- | --- | --- |
 | Engine tests | [test_engine.py](../tests/test_engine.py) | Tap timing, ordered chords, gestures, mixed inputs, profile overrides, hotkey conflict checks, templates and layouts. A fixed seed exercises 50,000 simulated events per layout to check that cancelled or released buttons clear their state |
+| Device and conflict tests | [test_devices.py](../tests/test_devices.py) | Sparse button capabilities, overlapping devices, raw event matching, missing releases, same-device gestures and chords, shortcut search and replacement |
 | Windows tests | [test_windows.py](../tests/test_windows.py) | Structure sizes, button decoding, mocked SendInput order and partial failure, switcher focus changes, interrupted macros and settings round-trip |
 | Desktop tests | [test_desktop.py](../tests/test_desktop.py) | Native notification window and icon handles, simulated Explorer restarts and missing tray, quoted startup paths and mocked registry operations |
 | Editor check | [Editor](../mousechord/editor.py) with `--check` | Opens a hidden editor, loads defaults and exits without installing hooks |
-| Smoke test | [smoke.py](../tools/smoke.py) | Selects all nine map controls at 960×632 and 1170×810, checks compact macro editing, unsaved changes and tray restore, opens dialogs and simulates 25,000 engine taps. On the CI runner it also attaches and detaches a mouse hook and hotkeys with output disabled |
+| Smoke test | [smoke.py](../tools/smoke.py) | Exercises the default map at two window sizes, simulated 2- and 14-button devices, 125% and 150% layout factors, the conflict dialog, compact macro editing, unsaved changes and tray restore, opens dialogs and simulates 25,000 engine taps. On the CI runner it also attaches and detaches a mouse hook and hotkeys with output disabled |
 | Package | [Windows checks](../.github/workflows/windows.yml) | Starts the frozen program with `--check`, validates its exit code and records file size and SHA-256 |
 
 The stress test measures the state machine with a counting callback. It cannot establish end-to-end switch latency, total resident memory, CPU use on a high-polling mouse or physical click reliability. Its allocation counter covers only traced Python allocations during the loop.
@@ -31,6 +32,11 @@ These checks need a real interactive desktop. Record OS build, mouse model, disp
 10. Hide to the tray, restore from its menu and open a second instance. Verify a single editor is present. Repeat with the icon in the overflow area. Check pause, resume and Quit. Verify Explorer restart recovery under normal use.
 11. Enable Start with Windows from a permanent installation folder. Sign out and back in. Check for one tray icon and working shortcuts. Disable startup, sign in again and confirm the app stays closed. Verify both a portable build and the Python source launcher.
 12. Test the device diagram, layout, macro and template dialogs at 100%, 125% and 150% scaling. Check text, hit targets, keyboard navigation and switching between monitors.
+13. Connect two mice, use Identify for each and save different actions on their Back buttons. Interleave taps, hold one mouse and scroll the other, unplug during a hold, then reconnect. Verify keyboard triggers remain global and Use shared resets only one profile.
+14. Check extra numbered buttons with the editor paused. Compare advertised controls and observed events. Verify that a receiver or driver reporting only standard events does not cause phantom extra mappings.
+15. Search for `alt tab enter`, change Back to Forward and check that the review lists the previous Forward action. Cancel once, then replace. Verify Back is unchanged and verify the resulting profile after restarting.
+
+Automated tests simulate device reports and layout factors. They do not certify routing on physical mice or rendering across real monitors. Device discovery uses [Raw Input](https://learn.microsoft.com/windows/win32/inputdev/about-raw-input), [HID capabilities](https://learn.microsoft.com/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_caps) and [RAWMOUSE](https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-rawmouse).
 
 CI mocks the shell notification API and startup registry. It cannot establish successful user login or actual placement in Explorer's tray. It uses an isolated editor populated with defaults for UI checks. The release screenshot captures only the editor client area in this paused test mode. Pillow is a CI-only dependency installed after the executable is built. The [Windows shell notification area](https://learn.microsoft.com/en-us/windows/win32/shell/taskbar) and [Run key](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys) documentation describe the interfaces used.
 

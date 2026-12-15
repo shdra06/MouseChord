@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.1.0 — 2026-12-15
+
+**[Download MouseChord.exe for Windows x64](https://github.com/shdra06/MouseChord/releases/download/v1.1.0/MouseChord.exe)** · [SHA-256](https://github.com/shdra06/MouseChord/releases/download/v1.1.0/SHA256SUMS.txt) · [Editor preview](https://github.com/shdra06/MouseChord/releases/download/v1.1.0/Editor.png)
+
+### Multiple mice, searchable actions and conflict review
+
+- Select a connected mouse or click **Identify** and move it. Plugging in or unplugging a mouse updates the list. The map adapts to reported buttons, scroll and tilt.
+- Save separate bindings and timing for each mouse. **Use shared** restores the shared layout after confirmation. Global keyboard shortcuts remain available across mice.
+- Compare current and proposed actions side by side before replacing a conflicting binding. Other buttons keep their assignments.
+- Use **Ctrl+K** for presets and **Ctrl+F** for saved bindings. Search by shortcut, category, app, control or action.
+- Updated Windows DPI handling, text sizes, dropdown chevrons and scroll arrows.
+
+### Upgrading and hardware limits
+
+Quit the previous copy from the tray before launching this build. Existing 1.0 profiles load as shared bindings. Export a backup before editing. If you move the executable, update **Start with Windows**.
+
+The executable is unsigned. [Verify the checksum](https://github.com/shdra06/MouseChord#verify-a-download). The map is schematic and extra buttons require distinct driver events. Multi-mouse routing uses timing to match raw reports. Identical simultaneous events can be ambiguous. Automated tests use simulated devices. [Device setup](https://github.com/shdra06/MouseChord/blob/v1.1.0/docs/guide.md#device-detection-and-profiles) · [Verification and hardware checklist](https://github.com/shdra06/MouseChord/blob/v1.1.0/docs/verification.md)
+
 ## 1.0.0 — 2026-12-15
 
 **[Download MouseChord.exe](https://github.com/shdra06/MouseChord/releases/download/v1.0.0/MouseChord.exe)** for Windows 10 and 11 x64. This portable application runs without installation.

@@ -10,17 +10,26 @@
 
 Portable for Windows 10 and 11. The executable includes Python. No account, installer or vendor driver is required for a standard five-button mouse.
 
-![MouseChord editor with Back selected on the interactive button map](https://github.com/shdra06/MouseChord/releases/download/v1.0.0/Editor.png)
+![MouseChord editor with Back selected on the interactive button map](https://github.com/shdra06/MouseChord/releases/download/v1.1.0/Editor.png)
 
 ## Quick start
 
 1. Download the executable and [verify its checksum](#verify-a-download). Quit any older copy before launching the new one.
-2. Start MouseChord. Click a button on the mouse diagram, pick **Browse templates** or **Record macro**, then **Save & enable**.
+2. Start MouseChord. Click a button on the mouse diagram, pick **Search presets** or **Record macro**, then **Save & enable**.
 3. Click **Hide to tray**. With two apps open, tap **Back** to switch between them.
 
 **Want the switch to happen on button down?** Open **Layouts → Instant app switch → Replace & enable**. Export custom bindings first. Replacing a layout resets bindings and timing.
 
 **Ctrl + Alt + F8** pauses all bindings. Closing the editor leaves MouseChord running. Right-click its tray icon to resume or quit. Enable **Start with Windows** after moving the executable to its permanent folder.
+
+## Make each mouse your own
+
+- **Identify** selects the next mouse you move. The diagram uses controls reported by Windows. Plugging in another mouse refreshes the list.
+- **All mice** sets the shared layout. Pick one mouse and save a binding to give it a separate profile. Choose **Use shared** to go back.
+- **Ctrl+K** finds presets by name, shortcut or category. Try `alt tab enter` or `brightness up`. **Ctrl+F** filters saved bindings by button, trigger, action or app.
+- **Review conflict** shows the current and proposed assignments, including their macro steps. You can keep editing, open the existing binding or explicitly replace the affected rows.
+
+The diagram is a schematic. Extra buttons depend on the device driver sending distinct input. See [device detection and profiles](docs/guide.md#device-detection-and-profiles) for limitations.
 
 ## Try the default layout
 
