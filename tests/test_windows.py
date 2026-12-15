@@ -250,3 +250,81 @@ class WindowsTests(unittest.TestCase):
             self.assertTrue(win.safe_in_editor(parse(action)))
         for action in ("text hello", "keys ctrl+w", "click Left", "open calc.exe", "keys volumeup\nkeys enter"):
             self.assertFalse(win.safe_in_editor(parse(action)))
+
+    def test_preview_input_never_sends_output_and_honors_scope(self):
+        import os
+        import queue
+        from mousechord.diagnostics import TestSession
+        from mousechord.engine import DEFAULT
+        from mousechord.bindings import combo_plan
+        cfg, _, _ = combo_plan(DEFAULT,"Left",[("Forward","keys volumeup"),("Back","keys volumedown")])
+        cfg["rules"].append(["chrome.exe","Middle","Tap","keys ctrl+w"])
+        service = win.Runtime.__new__(win.Runtime)
+        service.test = TestSession(app="chrome.exe",bounds=(20,20,400,400))
+        service.context, service.timer, service.listener, service.route = None,None,None,None
+        service.closing = threading.Event()
+        service.token = threading.Event()
+        service.status,service.tasks = queue.SimpleQueue(),queue.Queue(12)
+        service.active, service.config = True,cfg
+        service.rebuild()
+        def hook(msg,b=0,x=100,y=100):
+            data = win.MouseEvent(win.W.POINT(x,y),b<<16,0,0,0)
+            self.assertEqual(service.mouse(0,msg,ctypes.addressof(data)),0)
+        with patch.object(win,"foreground",return_value=1),patch.object(win,"pid",return_value=os.getpid()), \
+                patch.object(win,"set_timer",return_value=1),patch.object(win,"kill_timer"), \
+                patch.object(win,"chain",return_value=0),patch.object(win,"mods",return_value=""), \
+                patch.object(win,"send") as send:
+            hook(0x201)
+            for b in (2,1):
+                hook(0x20b,b)
+                hook(0x20c,b)
+            hook(0x202)
+            hook(0x20b,2)
+            hook(0x200,y=22)
+            hook(0x20c,2)
+            hook(0x207)
+            hook(0x208)
+            hook(0x20b,1,x=405)
+            hook(0x20c,1,x=405)
+            send.assert_not_called()
+        self.assertTrue(service.active)
+        self.assertTrue(service.tasks.empty())
+        actions = [e.subject for e in service.test.events if e.stage=="Would run"]
+        self.assertEqual(actions,["Left · Chord Forward","Left · Chord Back","Forward · Gesture U","Middle · Tap"])
+
+    def test_test_session_panic_wins_over_close(self):
+        from mousechord.diagnostics import TestSession
+        from mousechord.engine import DEFAULT
+        service = win.Runtime.__new__(win.Runtime)
+        service.registered,service.active = {},True
+        service.engine = service.route = service.timer = service.hook = None
+        service.token = threading.Event()
+        service.test = session = TestSession()
+        with patch.object(win,"unregister"):
+            service.disable()
+            service.configure(DEFAULT,ending=session)
+        self.assertIsNone(service.test)
+        self.assertFalse(service.active)
+        self.assertEqual(session.state,"Stopped")
+
+    def test_real_output_diagnostics(self):
+        import os
+        import queue
+        from mousechord.diagnostics import TestSession
+        from mousechord.engine import parse
+        service = win.Runtime.__new__(win.Runtime)
+        service.closing, service.token = threading.Event(),threading.Event()
+        service.tasks,service.status = queue.Queue(12),queue.SimpleQueue()
+        service.test = TestSession(live=True)
+        def fail(action,token):
+            service.closing.set()
+            raise RuntimeError("Display unavailable")
+        with patch.object(win,"foreground",return_value=12),patch.object(win,"pid",return_value=os.getpid()), \
+                patch.object(win,"play",side_effect=fail):
+            service.enqueue(parse("keys ctrl+w"))
+            self.assertTrue(service.tasks.empty())
+            service.enqueue(parse("light 10"))
+            self.assertFalse(service.tasks.empty())
+            service.worker()
+        self.assertEqual([e.stage for e in service.test.events],["Blocked","Failed"])
+        self.assertIn("Display unavailable",service.test.events[-1].detail)

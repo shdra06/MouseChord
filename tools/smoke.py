@@ -247,11 +247,24 @@ def main():
                 def next_state():
                     while True:
                         status = service.status.get(timeout=5)
-                        if status[0] in ("active", "paused", "error"):
+                        if status[0] in ("active", "paused", "error", "preview"):
                             return status
                 state, message = next_state()
                 assert service.listener, "Raw Input listener missing"
                 assert state == "active", message
+                from mousechord.diagnostics import TestSession
+                dry = TestSession()
+                service.request(config,test=dry)
+                assert next_state()[0]=="preview" and service.hook
+                assert dry.state=="Preview" and not service.registered
+                watch = TestSession(live=True)
+                service.request(config,test=watch,ending=dry)
+                assert next_state()[0]=="active" and watch.state=="Live"
+                assert dry.state=="Stopped" and service.registered
+                service.request(config,ending=watch)
+                assert next_state()[0]=="active" and service.test is None
+                assert watch.state=="Stopped"
+                print("Live test preview, real monitor and normal mode transitions OK")
                 service.request(None)
                 assert next_state()[0] == "paused"
                 assert not service.hook and not service.registered
