@@ -2,6 +2,34 @@
 
 [Download for Windows](https://github.com/shdra06/MouseChord/releases/latest/download/MouseChord.exe) · [Quick start](../README.md#quick-start) · [Build from source](../CONTRIBUTING.md)
 
+## Live test
+
+Open **Live test** in the header. The tester reads saved bindings across mice. It leaves unsaved edits alone. Check the mode badge before testing.
+
+1. In **Preview**, move onto the dark pad. Press, release, scroll or draw with a button held. MouseChord temporarily suspends output, including its keyboard shortcuts. Windows still receives native clicks. Events outside the pad do not start a preview test.
+2. Choose **Test as** for an app-specific rule. **All apps** checks global rules. Each change starts a fresh history. The actual connected mouse determines the profile.
+3. Inspect the result card. **Would run** identifies the chosen action without executing it. Select a history row to see more detail. **Follow latest** resumes scrolling.
+4. To check actual execution, choose **Run live** and confirm. Real bindings are active across Windows, including launchers and macros. Use the intended app, then return to the tester. The foreground process determines the app scope. Primary clicks and shortcuts in the editor may be protected.
+5. **Back to preview** stops live output. **Done** or Escape closes the tester and restores the previous enabled or paused state. **Ctrl+Alt+F8** stops testing and keeps bindings paused after close.
+
+![Example of a simulated Forward upward gesture in Preview](live-test.png)
+
+The example uses a simulated gesture. Device reports and hook events are separate observations, so their order can vary. Times in the history are seconds since opening the current session. A report copied to the clipboard uses elapsed milliseconds.
+
+| History stage | What to check |
+| --- | --- |
+| Device | Windows sent a raw report. A device row alone does not establish that a binding ran. A driver can expose a standard click without a separate device report. |
+| Down, Up, Wheel | Check the button name, modifiers, duration and scroll direction. Try Left first if nothing appears. A proprietary button may be converted into a keyboard shortcut by mouse software. |
+| Motion, Gesture | Motion describes pointer movement, even on an unbound button. Gesture shows the actual path recognized by the binding engine. Per-device profiles can use raw motion units. Check the saved directions and **Timing**. |
+| Rules, Waiting, Timing | Check which profile or app won and whether the engine is waiting for more clicks. Release after the hold threshold for a long press. |
+| Unbound, Fallback, Native | Check the app and modifier combination, or whether the original click is allowed through. |
+| Would run, Matched, Sent | Preview predicts the action. Live reports the selected rule and then playback completion. The receiving app or display can still ignore output. |
+| Blocked, Skipped, Failed | Look for editor protection, focus changes, missing device reports, stale queued actions, permission errors or unavailable brightness controls. |
+
+With the volume combo saved, hold Left on the pad and tap Forward, then Back. Expect two decisions for **Left · Chord Forward** and **Left · Chord Back**. Release Left before trying a standalone Forward gesture.
+
+The last 200 events are visible in memory. **Clear** resets the display. **Copy report** puts the displayed history on the clipboard. Review device names, identifiers, shortcuts and app names before sharing. The tester does not record typing, copy text macro contents or store a diagnostic log on disk.
+
 ## Customize from the mouse
 
 Select a button on the illustration or its label. A green dot marks an assigned button and the number counts its bindings. The highlighted region follows your selection. Scroll and tilt directions appear along the bottom of the map. With keyboard focus on the diagram, use arrow keys and Enter to select.

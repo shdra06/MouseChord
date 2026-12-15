@@ -328,3 +328,28 @@ class WindowsTests(unittest.TestCase):
             service.worker()
         self.assertEqual([e.stage for e in service.test.events],["Blocked","Failed"])
         self.assertIn("Display unavailable",service.test.events[-1].detail)
+
+    def test_preview_per_device_never_replays_unmapped_native_edges(self):
+        import queue
+        from types import SimpleNamespace
+        from mousechord.devices import describe
+        from mousechord.diagnostics import TestSession
+        from mousechord.engine import DEFAULT
+        first,second = describe(1,"dev-a",5,False),describe(2,"dev-b",5,False)
+        service = win.Runtime.__new__(win.Runtime)
+        service.active, service.route, service.timer = True,None,None
+        service.status = queue.SimpleQueue()
+        service.listener = SimpleNamespace(items={1:first,2:second})
+        service.test = TestSession(bounds=(0,0,200,200))
+        service.config = dict(DEFAULT, devices={second.key:dict(DEFAULT,rules=[])})
+        with patch.object(win,"forward") as native, patch.object(win,"send") as send:
+            service.rebuild()
+            route = service.route
+            self.assertIsNotNone(route)
+            for down, t in ((True,1),(False,10)):
+                route.hook("Back",down,t,100,100,"*","")
+                route.raw(second.handle,"Back",down,t+1)
+            route.cancel(stop=True)
+            native.assert_not_called()
+            send.assert_not_called()
+        self.assertTrue(any(e.stage=="Unbound" and second.key[:5] in e.detail for e in service.test.events))

@@ -126,7 +126,7 @@ class Decisions:
             session.labels[id(rules[trigger])] = action_name(script)
 
     def log(self, stage, subject, reason):
-        self.session.emit(stage, subject, reason+" · "+self.profile)
+        self.session.emit(stage, subject, reason.rstrip(".")+" · "+self.profile)
 
     def choose(self, b, mods, app, rules):
         query = mods+"+"+b if mods else b

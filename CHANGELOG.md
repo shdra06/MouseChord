@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0 — 2026-12-15
+
+**[Download MouseChord.exe for Windows x64](https://github.com/shdra06/MouseChord/releases/download/v1.3.0/MouseChord.exe)** · [SHA-256](https://github.com/shdra06/MouseChord/releases/download/v1.3.0/SHA256SUMS.txt) · [Live test screenshot](https://github.com/shdra06/MouseChord/blob/v1.3.0/docs/live-test.png)
+
+### Live test
+
+- Open **Live test** and try buttons, chords, scrolling or gestures on the pad. Preview shows which saved action would run while MouseChord output is suspended.
+- See device signals, button presses and releases, modifiers, hold duration, motion, recognized gesture paths and the rule that won. Simulate saved application scopes with **Test as**.
+- Confirm **Run live** to check real actions in another app. Inspect playback errors, editor protection and focus changes. **Ctrl+Alt+F8** stops testing and leaves bindings paused.
+- Select a row for details, clear the history or copy the last 200 events for troubleshooting. Review device and app names before sharing a report.
+
+Quit older copies from the tray before upgrading. Saved profiles carry over. The portable build is unsigned. [Verify your download](https://github.com/shdra06/MouseChord#verify-a-download) · [Testing guide](https://github.com/shdra06/MouseChord/blob/v1.3.0/docs/guide.md#live-test) · [Hardware limits](https://github.com/shdra06/MouseChord/blob/v1.3.0/docs/verification.md)
+
 ## 1.2.0 — 2026-12-15
 
 **[Download MouseChord.exe for Windows x64](https://github.com/shdra06/MouseChord/releases/download/v1.2.0/MouseChord.exe)** · [Checksum](https://github.com/shdra06/MouseChord/releases/download/v1.2.0/SHA256SUMS.txt) · [Editor preview](https://github.com/shdra06/MouseChord/releases/download/v1.2.0/Editor.png)

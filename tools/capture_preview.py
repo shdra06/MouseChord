@@ -12,27 +12,8 @@ editor = Editor(root, check=True)
 root.geometry("1170x810+0+0")
 editor.message.set("Ctrl + Alt + F8 pauses all bindings.")
 root.update()
-editor.live_test()
-root.update()
-demo = editor.tester
-demo.w.geometry("910x690+0+0")
-root.update()
-from mousechord.engine import Engine, DEFAULT
-session = demo.session
-session.state = "Preview"
-engine = Engine(DEFAULT,lambda _: None)
-session.bind(engine,"Shared")
-x,y = session.bounds[:2]
-session.input("Forward",True,0,x+100,y+143,"*","")
-engine.event("Forward",True,0,x+100,y+143)
-session.motion(x+105,y+63,100)
-engine.move(x+105,y+63)
-session.input("Forward",False,200,x+105,y+63,"*","")
-engine.event("Forward",False,200)
-root.after(140,root.quit)
-root.mainloop()
-hwnd = demo.w.winfo_id()
-width, height = demo.w.winfo_width(), demo.w.winfo_height()
+hwnd = root.winfo_id()
+width, height = root.winfo_width(), root.winfo_height()
 gdi = C.WinDLL("gdi32")
 dc = api(user, "GetDC", HANDLE, HANDLE)(hwnd)
 dest = api(gdi, "CreateCompatibleDC", HANDLE, HANDLE)(dc)
@@ -56,7 +37,3 @@ if len(preview.quantize(128).getcolors()) < 30:
     raise RuntimeError("Editor preview looks blank")
 preview.save("Editor.png")
 print(f"Editor preview {width} x {height}")
-import base64
-payload = base64.b64encode(open("Editor.png","rb").read()).decode()
-for i in range(0,len(payload),4096):
-    print("VIEWDATA="+payload[i:i+4096])

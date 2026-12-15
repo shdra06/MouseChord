@@ -8,7 +8,7 @@ INK, MUTED, ACCENT = "#1d2237", "#5b637c", "#5945dc"
 PANEL, MINT, BG = "#171b32", "#65efd4", "#eef0f7"
 GOOD = {"Would run","Matched","Sent"}
 ISSUE = {"Blocked","Failed","Unbound","Skipped","Warning","Ignored","Stopped"}
-HIGHLIGHT = GOOD | ISSUE | {"Waiting","Fallback","Gesture","Focus","Native","Ready"}
+HIGHLIGHT = GOOD | ISSUE | {"Waiting","Fallback","Gesture","Focus","Native","Ready","Rules"}
 
 
 class LiveTest:
@@ -42,7 +42,6 @@ class LiveTest:
         self.button(top,"Done",self.close,True).pack(side="right")
         self.switch = self.button(top,"Run live…",self.change_mode)
         self.switch.pack(side="right",padx=px(8))
-        self.label(top,"",12).pack(side="right")
         configs = [editor.shared,*editor.profiles.values()]
         scopes = sorted({a.lower() for c in configs for a,_,_,_ in c["rules"] if a!="*"})
         self.app = ttk.Combobox(top,values=["All apps", *scopes],state="readonly",width=17)
@@ -149,7 +148,8 @@ class LiveTest:
                    if live else "Preview uses saved bindings in the pad. MouseChord actions are off.")
         if self.unsaved:
             message += " Unsaved changes excluded."
-        self.banner.configure(text=message,fg="#934215" if live else MUTED)
+        self.mode_message = message
+        self.banner.configure(text="Switching modes. Wait for the mode badge before testing.",fg=MUTED)
         self.clear()
         if self.editor.service:
             try:
@@ -175,7 +175,6 @@ class LiveTest:
         self.stage.configure(text="READY",fg=ACCENT)
         self.subject.configure(text="Waiting for input")
         self.reason.configure(text="Use the test pad to check the current mouse. Choose Test as for an app-specific rule.")
-        self.detail.configure(text="Select any event to inspect its full details. Only the last 200 events are kept.")
         self.pad.itemconfigure("last",text="")
         self.pad.itemconfigure("guide",state="normal")
         self.latest()
@@ -192,6 +191,14 @@ class LiveTest:
         pad.itemconfigure("guide",state="hidden")
         x0,y0,_,_ = self.session.bounds
         line = [(x-x0,y-y0) for x,y in points]
+        # Show the shape even when testing in a different foreground app.
+        if not self.session.inside(*points[0]):
+            xs,ys = zip(*points)
+            width,height = pad.winfo_width(),pad.winfo_height()
+            scale = min(1, max(1,width-self.px(36))/max(1,max(xs)-min(xs)),
+                        max(1,height-self.px(78))/max(1,max(ys)-min(ys)))
+            midx,midy = (min(xs)+max(xs))/2,(min(ys)+max(ys))/2
+            line = [(width/2+(x-midx)*scale, height/2+(y-midy)*scale) for x,y in points]
         if len(line)>1:
             pad.create_line(*line,fill=MINT,width=self.px(3),capstyle="round",tags="stroke")
         x,y = line[-1]
@@ -220,15 +227,18 @@ class LiveTest:
         session = self.session
         self.badge.configure(text=session.state.upper(),fg="#934215" if session.live else ACCENT)
         self.device.configure(text=session.device)
+        if session.state in ("Live","Preview"):
+            self.banner.configure(text=self.mode_message,fg="#934215" if session.live else MUTED)
         if session.state=="Stopped":
             self.banner.configure(text="Test stopped. Bindings are paused. Close this window to return to the editor.")
             self.switch.configure(state="disabled")
             self.app.configure(state="disabled")
         for _ in range(80):
             try:
-                self.append(session.events.popleft())
+                item = session.events.popleft()
             except IndexError:
                 break
+            self.append(item)
         if self.follow and self.items:
             self.table.see(next(reversed(self.items)))
         self.paint()

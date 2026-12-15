@@ -10,7 +10,7 @@
 
 Portable for Windows 10 and 11. The executable includes Python. No account, installer or vendor driver is required for a standard five-button mouse.
 
-![MouseChord editor with Back selected on the interactive button map](https://github.com/shdra06/MouseChord/releases/download/v1.2.0/Editor.png)
+![MouseChord editor with Back selected on the interactive button map](https://github.com/shdra06/MouseChord/releases/download/v1.3.0/Editor.png)
 
 ## Quick start
 
@@ -21,6 +21,12 @@ Portable for Windows 10 and 11. The executable includes Python. No account, inst
 **Want the switch to happen on button down?** Open **Layouts → Instant app switch → Replace & enable**. Export custom bindings first. Replacing a layout resets bindings and timing.
 
 **Ctrl + Alt + F8** pauses all bindings. Closing the editor leaves MouseChord running. Right-click its tray icon to resume or quit. Enable **Start with Windows** after moving the executable to its permanent folder.
+
+## Check a button or gesture
+
+Open **Live test** in the top bar. **Preview** uses saved bindings and keeps MouseChord actions off. Press a button on the dark pad, turn the wheel or hold a button and draw. The history shows which device reported input, the button, modifiers, timing, recognized path and matching action. Choose **Test as** to check a saved app rule.
+
+**Run live** enables real actions across Windows after confirmation. Test in the target app and inspect the results back in MouseChord. Press **Ctrl + Alt + F8** to stop and stay paused. [Read the testing guide](docs/guide.md#live-test) or [see an example](docs/live-test.png).
 
 ## Control volume with two thumb buttons
 

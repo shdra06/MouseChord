@@ -467,7 +467,9 @@ class Runtime:
                     self.notice("Applied · " + (label if len(action)==1 else "Macro"))
             except Exception as exc:
                 if test:
-                    test.emit("Failed", name, str(exc))
+                    # Keep OS filenames and launch arguments out of copied diagnostics.
+                    reason = str(exc) if isinstance(exc,RuntimeError) else type(exc).__name__+" during playback"
+                    test.emit("Failed", name, reason)
                 self.status.put(("notice", str(exc)))
 
     def disable(self):

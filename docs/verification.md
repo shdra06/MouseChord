@@ -8,6 +8,7 @@ A green workflow checks the specific revision it ran on. Use the [Actions histor
 | --- | --- | --- |
 | Engine tests | [test_engine.py](../tests/test_engine.py) | Tap timing, ordered chords, gestures, mixed inputs, profile overrides, hotkey conflict checks, templates and layouts. A fixed seed exercises 50,000 simulated events per layout to check that cancelled or released buttons clear their state |
 | Device and conflict tests | [test_devices.py](../tests/test_devices.py) | Sparse button capabilities, overlapping devices, raw event matching, missing releases, same-device gestures and chords, shortcut search and replacement |
+| Live test | [test_diagnostics.py](../tests/test_diagnostics.py) | Decisions from the real engine, modifier and app precedence, gesture thresholds, delayed and repeated actions, bounded history and redaction of text and launcher contents |
 | Windows tests | [test_windows.py](../tests/test_windows.py) | Structure sizes, button decoding, mocked SendInput order and partial failure, switcher focus changes, interrupted macros and settings round-trip |
 | Desktop tests | [test_desktop.py](../tests/test_desktop.py) | Native notification window and icon handles, simulated Explorer restarts and missing tray, quoted startup paths and mocked registry operations |
 | Editor check | [Editor](../mousechord/editor.py) with `--check` | Opens a hidden editor, loads defaults and exits without installing hooks |
@@ -17,6 +18,8 @@ A green workflow checks the specific revision it ran on. Use the [Actions histor
 The stress test measures the state machine with a counting callback. It cannot establish end-to-end switch latency, total resident memory, CPU use on a high-polling mouse or physical click reliability. Its allocation counter covers only traced Python allocations during the loop.
 
 The Windows callback regression test uses two simulated devices, a focused editor and no matching raw packets. It feeds pointer messages into the production callback, checks the playback queue and inspects the volume key batches with Windows output mocked. The UI smoke test saves both combo rows, changes the action source and draws an up-right path. Neither test changes the runner's system volume.
+
+Windows checks additionally exercise preview with simulated mouse callbacks, blocked output in the editor, playback failures and a panic pause racing a dialog close. A test using the Windows input thread transitions between preview, live observation and normal mode with playback mocked. The guide screenshot uses a simulated gesture in an isolated editor.
 
 ## Manual hardware checklist
 
@@ -39,6 +42,7 @@ These checks need a real interactive desktop. Record OS build, mouse model, disp
 15. Search for `alt tab enter`, change Back to Forward and check that the review lists the previous Forward action. Cancel once, then replace. Verify Back is unchanged and verify the resulting profile after restarting.
 16. On a PC with a touchpad and a USB mouse, select All mice. Create the prefilled volume combo. Hold Left on blank space and alternate Forward and Back. Release Left, test normal dragging, then verify the original thumb-button behavior.
 17. Draw an upward gesture, assign Volume up, save it and test both with the editor focused and with a different app focused. Compare the footer with the actual volume indicator. Try an unassigned direction as well.
+18. Open Live test with bindings paused, test a saved action in Preview and verify that system volume does not change. Check an app override with Test as. Confirm live output in a safe app, return to preview and close. Verify pause was restored. Repeat while active and verify Ctrl+Alt+F8 prevents reactivation.
 
 Automated tests simulate device reports and layout factors. They do not certify routing on physical mice or rendering across real monitors. Device discovery uses [Raw Input](https://learn.microsoft.com/windows/win32/inputdev/about-raw-input), [HID capabilities](https://learn.microsoft.com/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_caps) and [RAWMOUSE](https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-rawmouse).
 

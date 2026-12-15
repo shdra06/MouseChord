@@ -232,6 +232,11 @@ def main():
             root.update()
             assert editor.steps.winfo_height() >= 32, editor.steps.winfo_height()
             assert "Button6" in editor.device.points
+            editor.live_test()
+            root.update()
+            assert editor.tester.pad.winfo_height() > 150
+            assert editor.tester.table.winfo_height() >= 80
+            editor.tester.close()
             assert not failures, failures
             editor.exit()
     print("Scaled editor layouts OK")
