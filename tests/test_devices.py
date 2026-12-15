@@ -159,3 +159,84 @@ class Review(TestCase):
         self.assertEqual(i, 0)
         self.assertEqual(result, [proposal, *rows[2:]])
         compile_rules(dict(DEFAULT, rules=result))
+
+
+class ComboTests(TestCase):
+    def plan(self, config=DEFAULT):
+        from mousechord.bindings import combo_plan
+        return combo_plan(config,"Left",[("Forward","keys volumeup"),("Back","keys volumedown")])
+
+    def test_default_pair_adds_without_reset(self):
+        data, _, hits = self.plan()
+        self.assertFalse(hits)
+        self.assertEqual(data["rules"][:-2], DEFAULT["rules"])
+        self.assertEqual(self.plan(data)[0], data)
+        self.assertEqual(self.plan(data)[2], [])
+
+    def test_conflicting_instant_reported_before_change(self):
+        config = dict(DEFAULT, rules=[["*", "Left", "Instant", "noop"]])
+        data, _, hits = self.plan(config)
+        self.assertEqual(hits,config["rules"])
+        self.assertEqual(len(data["rules"]),2)
+
+    def test_invalid_pair_never_mutates(self):
+        from mousechord.bindings import combo_plan
+        for pair in ([("Back","noop"),("Back","switch")],[("Left","noop")],[("Back","invalid")]):
+            with self.assertRaises(ValueError):
+                combo_plan(DEFAULT,"Left",pair)
+        self.assertEqual(len(DEFAULT["rules"]),9)
+
+    def test_left_click_and_drag_are_native(self):
+        from mousechord.engine import Engine
+        sent = []
+        e = Engine(self.plan()[0],sent.append)
+        self.assertFalse(e.event("Left",True,0))
+        e.move(900,850)
+        e.tick(1000)
+        self.assertFalse(e.event("Left",False,1010))
+        self.assertFalse(sent)
+
+    def test_repeated_volume_while_held_with_focus_change(self):
+        from mousechord.engine import Engine
+        sent = []
+        e = Engine(self.plan()[0],sent.append)
+        e.event("Left",True,0)
+        e.cancel(focus=True)
+        for i,b in enumerate(("Forward","Forward","Back")):
+            self.assertTrue(e.event(b,True,100*i+10))
+            self.assertTrue(e.event(b,False,100*i+20))
+        self.assertFalse(e.event("Left",False,700))
+        e.tick(2000)
+        self.assertEqual(sent, [parse("keys volumeup")]*2+[parse("keys volumedown")])
+        self.assertFalse(e.down or e.pending or e.swallowed)
+        e.event("Back",True,2010)
+        e.event("Back",False,2020)
+        self.assertEqual(sent[-1],parse("confirm"))
+
+    def test_distinct_profiles_keep_combo_local(self):
+        from mousechord.devices import shared_profile
+        a,b = describe(1,"one",5,True),describe(2,"two",3,False)
+        self.assertIs(shared_profile(DEFAULT,[a,b]),DEFAULT)
+        self.assertIsNotNone(shared_profile(dict(DEFAULT,devices={a.key:mouse_only(DEFAULT)}),[a,b]))
+        separate = dict(DEFAULT,devices={a.key:self.plan()[0]})
+        self.assertIsNone(shared_profile(separate,[a,b]))
+        self.assertIs(shared_profile(separate,[a]),separate["devices"][a.key])
+
+    def test_recording_origin_independent_of_speed(self):
+        from mousechord.engine import unpack
+        value = "source Recording\nspeed Instant\ndown alt\nwait 50\ndown tab\nup tab\nup alt"
+        self.assertEqual(unpack(value)[:2],("Recording","Instant"))
+        self.assertEqual(parse(value),parse("down alt\ndown tab\nup tab\nup alt"))
+        self.assertIn("Recording", title(value))
+        self.assertEqual(parse("source Custom\nkeys volumeup"),parse("keys volumeup"))
+        self.assertRaises(ValueError,parse,"source Bogus\nnoop")
+
+    def test_unmatched_gesture_feedback(self):
+        from mousechord.engine import Engine
+        sent, hints = [], []
+        e = Engine(DEFAULT,sent.append,hints.append)
+        e.event("Forward",True,0)
+        e.move(60,0)
+        e.event("Forward",False,100)
+        self.assertFalse(sent)
+        self.assertIn("gesture R",hints[-1])

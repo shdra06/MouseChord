@@ -196,3 +196,57 @@ class WindowsTests(unittest.TestCase):
         service.rebuild()
         self.assertFalse(service.engine.event("Middle", True, 1))
         self.assertIsNone(service.route)
+
+    def test_real_callback_to_playback_without_raw_reports(self):
+        # Exercise the actual ctypes message decoder, active profile, queue and
+        # SendInput batch construction. No desktop events are emitted.
+        import os
+        import queue
+        from types import SimpleNamespace
+        from mousechord.devices import describe
+        from mousechord.engine import DEFAULT
+        from mousechord.bindings import combo_plan
+        config, _, _ = combo_plan(DEFAULT,"Left",[("Forward","keys volumeup"),("Back","keys volumedown")])
+        service = win.Runtime.__new__(win.Runtime)
+        service.route, service.timer, service.active = None, None, True
+        service.context = None
+        service.config = config
+        service.listener = SimpleNamespace(items={1:describe(1,"mouse",8,True),2:describe(2,"pad",3,False)})
+        service.tasks = queue.Queue(12)
+        service.status = queue.SimpleQueue()
+        service.closing = threading.Event()
+        service.token = threading.Event()
+        service.rebuild()
+        self.assertIsNone(service.route)
+        def hook(msg, button=0, x=150, y=150):
+            data = win.MouseEvent(win.W.POINT(x,y),button<<16,0,0,0)
+            return service.mouse(0,msg,ctypes.addressof(data))
+        with patch.object(win, "foreground", return_value=17), patch.object(win,"pid",return_value=os.getpid()), \
+                patch.object(win,"chain",return_value=0), patch.object(win,"mods",return_value=""), \
+                patch.object(win,"set_timer",return_value=4), patch.object(win,"kill_timer"), \
+                patch.object(win,"send") as sent:
+            self.assertEqual(hook(0x201),0)
+            for button in (2,1):
+                self.assertEqual(hook(0x20b,button),1)
+                self.assertEqual(hook(0x20c,button),1)
+            self.assertEqual(hook(0x202),0)
+            self.assertEqual(service.tasks.qsize(),2)
+            for expected in (175,174):
+                win.play(service.tasks.get_nowait()[1],service.token)
+                self.assertEqual([(i.data.key.vk,i.data.key.flags) for i in sent.call_args.args[0]],
+                                 [(expected,1),(expected,3)])
+            hook(0x20b,2)
+            hook(0x200,y=55)
+            hook(0x20c,2)
+            self.assertEqual(service.tasks.get_nowait()[1],[("light",10)])
+            hook(0x20b,1)
+            hook(0x20c,1)
+            self.assertEqual(service.tasks.get_nowait()[1],[("confirm","")])
+            self.assertTrue(service.tasks.empty())
+
+    def test_editor_keeps_macros_out_of_input_fields(self):
+        from mousechord.engine import parse
+        for action in ("keys volumeup", "keys volumedown", "confirm", "switch", "light -10"):
+            self.assertTrue(win.safe_in_editor(parse(action)))
+        for action in ("text hello", "keys ctrl+w", "click Left", "open calc.exe", "keys volumeup\nkeys enter"):
+            self.assertFalse(win.safe_in_editor(parse(action)))

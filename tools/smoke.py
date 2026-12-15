@@ -103,6 +103,56 @@ def main():
     root.update()
     assert not failures, failures
     print("Device editor, search and conflict replacement OK")
+    def find(window, caption):
+        stack = [window]
+        while stack:
+            child = stack.pop()
+            if isinstance(child, tk.Button) and child["text"] == caption:
+                return child
+            stack.extend(child.winfo_children())
+        raise AssertionError(caption)
+
+    assert editor.kind == "Preset" and not editor.rows["Playback"].winfo_ismapped()
+    with patch("mousechord.editor.write_config") as write, patch("mousechord.editor.messagebox.showerror") as error:
+        find(root,"+ Create combo").invoke()
+        root.update()
+        find(root.grab_current(),"Save combos & enable").invoke()
+        root.update()
+        assert not error.called, error.call_args
+        assert write.called and editor.config["rules"][-2:] == [
+            ["*","Left","Chord Forward","keys volumeup"],
+            ["*","Left","Chord Back","keys volumedown"]]
+        editor.action_tabs["Custom"].invoke()
+        root.update()
+        assert editor.kind == "Custom" and editor.steps["state"] == "normal"
+        editor.add_step()
+        root.update()
+        find(root.grab_current(),"Replace steps").invoke()
+        root.update()
+        assert editor.proposal()[3] == "source Custom\nkeys volumeup"
+        editor.script("source Recording\nspeed Instant\nkeys volumeup")
+        root.update()
+        assert editor.kind == "Recording" and editor.val("Playback")=="Instant"
+        assert editor.proposal()[3] == "source Recording\nspeed Instant\nkeys volumeup"
+        editor.load(2)
+        editor.set("Trigger","Gesture")
+        editor.adapt()
+        root.update()
+        editor.draw_button.invoke()
+        root.update()
+        window = root.grab_current()
+        pad = next(w for w in window.winfo_children() if isinstance(w,tk.Canvas))
+        pad.event_generate("<ButtonPress-1>",x=100,y=160)
+        pad.event_generate("<B1-Motion>",x=100,y=70)
+        pad.event_generate("<ButtonRelease-1>",x=215,y=70)
+        root.update()
+        find(window,"Use this path").invoke()
+        root.update()
+        assert editor.val("Detail") == "UR", (editor.val("Detail"),failures)
+        editor.load(0)
+    assert not failures, failures
+    print("Combo builder, action sources and drawn gesture OK")
+
     editor.hide()
     root.update()
     assert root.state() != "withdrawn", "Missing tray must keep editor reachable"

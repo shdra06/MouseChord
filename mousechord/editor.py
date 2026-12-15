@@ -14,7 +14,7 @@ from mousechord.engine import (BUTTONS, DEFAULT, MODES, MODS, SPEEDS, WHEEL,
                     compile_rules, extend_path, parse, unpack)
 from mousechord import winio
 from mousechord.devices import mouse_only
-from mousechord.bindings import title, matches, conflicts, merge, keywords, combo_plan
+from mousechord.bindings import title, matches, conflicts, merge, keywords, combo_plan, preview as preset_preview
 from mousechord.interface import enable_dpi, scale_for, apply_style
 from mousechord import desktop, __version__
 from mousechord.device import DeviceMap, MINT, PANEL, pill
@@ -325,7 +325,7 @@ class Editor:
                 widget = ttk.Combobox(row, values=options, textvariable=var, state="readonly", width=10 if name == "Detail" else 16)
             widget.pack(side="left", fill="x", expand=True)
             self.fields[name] = (var, widget, caption)
-            if name in ("Button", "Trigger"):
+            if name in ("Button", "Trigger", "Detail"):
                 widget.bind("<<ComboboxSelected>>", self.adapt)
             if name == "Preset":
                 widget.bind("<<ComboboxSelected>>", lambda e: self.script(PRESETS[self.val("Preset")]))
@@ -374,6 +374,8 @@ class Editor:
     def edited(self, event):
         if self.steps.edit_modified():
             self.steps.edit_modified(False)
+            if self.kind != "Custom":
+                return
             value = self.steps.get("1.0", "end-1c").strip()
             self.set("Preset", next((k for k,v in PRESETS.items() if v == value), "Custom"))
 
@@ -384,7 +386,7 @@ class Editor:
             self.adapt()
 
     def draft(self):
-        return (self.kind,tuple(self.val(k) for k in self.fields if k != "Preset"),
+        return (self.kind,tuple(self.val(k) for k in self.fields if k != "Preset" or self.kind == "Preset"),
                 self.steps.get("1.0", "end-1c"))
 
     def may_leave(self):
@@ -478,6 +480,8 @@ class Editor:
             text = f"Hold {self.val('Button')}, move {self.config['step']} px per turn, then release.\nU up · D down · L left · R right"
         else:
             self.draw_button.pack_forget()
+        if mode == "Chord":
+            text = f"Hold {self.val('Button')} and press {self.val('Detail')}.\nThe second button runs the action immediately."
         self.tip = "One action per wheel event." if wheel else text
         self.preview_clash()
 
@@ -485,6 +489,13 @@ class Editor:
         if kind == "Preset" and self.val("Preset") not in PRESETS:
             self.templates()
             return
+        if kind == "Preset" or (kind == "Custom" and self.kind == "Preset" and self.val("Preset") in PRESETS):
+            raw = PRESETS[self.val("Preset")]
+            self.steps.configure(state="normal")
+            self.steps.delete("1.0", "end")
+            self.steps.insert("1.0", preset_preview(raw) if kind=="Preset" else raw)
+            self.steps.edit_reset()
+            self.steps.edit_modified(False)
         self.kind = kind
         for name, tab in self.action_tabs.items():
             tab.configure(bg="white" if name == kind else BG, fg=TEAL if name == kind else MUTED)
@@ -495,6 +506,8 @@ class Editor:
                 self.rows[field].grid_remove()
         editable = kind == "Custom"
         self.steps.configure(state="normal" if editable else "disabled",
+                             font=("Segoe UI" if kind=="Preset" else "Consolas", -round(14*self.scale)),
+                             wrap="word" if kind=="Preset" else "char",
                              bg="#f1f1fb" if editable else "#f6f7fb")
         self.step_title.configure(text={"Custom":"CUSTOM STEPS", "Preset":"PRESET PREVIEW",
                                         "Recording":"RECORDED MACRO"}[kind])
@@ -514,6 +527,7 @@ class Editor:
         self.steps.insert("1.0", value)
         self.steps.edit_reset()
         self.steps.edit_modified(False)
+        self.kind = "Custom"
         self.set("Preset", preset)
         self.action_kind(kind or ("Preset" if preset in PRESETS and speed == "Recorded" else "Custom"))
 
@@ -830,7 +844,10 @@ class Editor:
             mode += " " + self.val("Detail")
         elif mode == "Gesture":
             mode += " " + self.val("Detail").upper().replace(" ", "")
-        script = self.steps.get("1.0", "end").strip()
+        script = (PRESETS.get(self.val("Preset"), "") if self.kind == "Preset"
+                  else self.steps.get("1.0", "end").strip())
+        if self.kind != "Preset" and script.startswith(("source ", "speed ")):
+            raise ValueError("Use the action tabs and Timing menu above to set the source and speed.")
         if self.kind != "Preset" and self.val("Playback") != "Recorded":
             script = "speed " + self.val("Playback") + "\n" + script
         if self.kind != "Preset":
@@ -1047,7 +1064,7 @@ class Editor:
 
         def preview(event=None):
             row = items.curselection()
-            tip.configure(text=PRESETS[items.get(row[0])].replace("\n", "  →  ") if row else "")
+            tip.configure(text=preset_preview(PRESETS[items.get(row[0])]).replace("\n", "  →  ") if row else "")
 
         def show(*args):
             items.delete(0, "end")

@@ -82,3 +82,29 @@ def combo_plan(config, leader, pairs, app="*"):
     data = dict(config, rules=rows)
     compile_rules(data)
     return data, index, replaced
+
+
+def preview(script):
+    """Readable preset descriptions. The executable steps stay separate."""
+    labels = {"switch": "Switch to the previous app and release Alt.",
+              "confirm": "Switch apps with Alt + Tab. Press Enter only if the Windows switcher stays open.",
+              "noop": "Block this input.",
+              "keys volumeup": "Raise the system volume by one step.",
+              "keys volumedown": "Lower the system volume by one step.",
+              "keys mute": "Mute or unmute system audio.",
+              "keys play": "Play or pause the current media."}
+    lines = []
+    for step in script.splitlines():
+        cmd, _, arg = step.partition(" ")
+        if step in labels:
+            line = labels[step]
+        elif cmd == "keys":
+            line = "Press " + " + ".join(k.title() for k in arg.split("+"))
+        elif cmd == "wait":
+            line = "Wait " + arg + " ms"
+        elif cmd == "light":
+            line = f"Change display brightness by {int(arg):+d}% on supported screens."
+        else:
+            line = step.capitalize() if not arg else cmd.title()+" "+arg
+        lines.append(line)
+    return "\n".join(lines)
