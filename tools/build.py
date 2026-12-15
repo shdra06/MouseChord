@@ -25,12 +25,14 @@ def main():
     }
     entries = ", ".join(f"StringStruct({k!r}, {v!r})" for k, v in fields.items())
     info = work / "version.txt"
-    info.write_text(f"""VSVersionInfo(
+    resource = f"""VSVersionInfo(
         ffi=FixedFileInfo(filevers={version}, prodvers={version}, mask=63,
                           flags=0, OS=0x40004, fileType=1, subtype=0, date=(0, 0)),
         kids=[StringFileInfo([StringTable('040904B0', [{entries}])]),
               VarFileInfo([VarStruct('Translation', [1033, 1200])])])
-    """, encoding="utf-8")
+    """.strip()
+    compile(resource, str(info), "eval")
+    info.write_text(resource, encoding="utf-8")
     # ICO stores the color bitmap above a monochrome mask, both bottom-up.
     icon = work / "MouseChord.ico"
     pixels = icon_pixels(True)
