@@ -309,7 +309,7 @@ class Editor:
             self.action_tabs[key] = control
         for j,(name, options) in enumerate((("Button", BUTTONS+WHEEL), ("Shortcut", None),
                                             ("Trigger", MODES), ("Detail", ()), ("App", None),
-                                            ("Preset", tuple(PRESETS)), ("Playback", tuple(SPEEDS)))):
+                                            ("Preset", tuple(PRESETS)), ("Playback", tuple("Keep delays" if k=="Recorded" else k for k in SPEEDS)))):
             row = box(inputs)
             self.rows[name] = row
             if name == "Detail":
@@ -426,9 +426,12 @@ class Editor:
         self.original = self.draft()
 
     def val(self, name):
-        return self.fields[name][0].get().strip()
+        value = self.fields[name][0].get().strip()
+        return "Recorded" if name == "Playback" and value == "Keep delays" else value
 
     def set(self, name, value):
+        if name == "Playback" and value == "Recorded":
+            value = "Keep delays"
         self.fields[name][0].set(value)
 
     def adapt(self, event=None):
@@ -730,7 +733,11 @@ class Editor:
         self.connected = {m.key: m for m in devices}
         self.keys = ["", *self.connected]
         names = [f"All mice  ·  {len(self.connected)} connected" if devices else "All mice  ·  Shared profile"]
-        names.extend(m.caption for m in self.connected.values())
+        custom = len(self.connected.keys() & self.profiles.keys())
+        if custom:
+            names[0] += f" · {custom} custom"
+        names.extend(("Custom · " if m.key in self.profiles else "") + m.caption
+                     for m in self.connected.values())
         if self.scope and self.scope not in self.connected:
             self.keys.append(self.scope)
             names.append("Disconnected · "+self.scope[:5])
@@ -781,7 +788,7 @@ class Editor:
                 write_config(CONFIG, dict(self.shared, devices=profiles))
                 self.profiles = profiles
                 self.config = mouse_only(self.shared)
-                self.map_controls()
+                self.device_list(list(self.connected.values()))
                 self.filter.set("")
                 self.refresh()
                 self.load(None)
@@ -971,7 +978,7 @@ class Editor:
         write_config(CONFIG, dict(shared, devices=profiles))
         self.shared, self.profiles = shared, profiles
         self.config = self.profiles.get(self.scope, self.shared)
-        self.map_controls()
+        self.device_list(list(self.connected.values()))
         self.refresh()
         self.load(i)
         self.apply()
@@ -1172,7 +1179,7 @@ class Editor:
         label(w, "Identify a mouse by moving it. All mice contains global keyboard shortcuts.\n"
                  "Ctrl+K searches presets. Ctrl+F finds your saved bindings.\n"
                  "A preset replaces the editor. You can then add more steps.\n"
-                 "Playback Instant ignores waits. Recorded restores the original timing.\n"
+                 "Instant skips waits. Keep delays restores the original timing.\n"
                  "Save & enable applies the entire saved list. Close to hide. Quit exits.", justify="left").pack(anchor="w")
         examples = [
             ("switch", "Alt down, Tab down, Tab up, Alt up"),
@@ -1191,7 +1198,7 @@ class Editor:
             row.pack(fill="x", pady=3)
             label(row, example, color=TEAL, bold=True, width=20, anchor="w").pack(side="left")
             label(row, explanation).pack(side="left")
-        label(w, "Hold Forward and scroll for volume. Draw U or D for brightness.\n"
+        label(w, "Create combo pairs Left with Forward and Back for volume.\n"
                  "Ctrl+Alt+F8 pauses all bindings. Minimize to keep remapping.",
               color=MUTED, justify="left").pack(anchor="w", pady=(12, 0))
 

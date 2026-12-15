@@ -21,9 +21,37 @@ The diagram represents the inputs Windows reports. Button numbers do not describ
 
 **Export** from All mice backs up the shared layout and device profiles. Device identifiers are truncated hashes of Windows paths. A single-device export contains just its mouse bindings and timing. Import a full backup in All mice to replace all profiles, or import a single layout with a specific mouse selected. Keep a backup before importing or changing layouts.
 
+## Create a combo
+
+Click **+ Create combo**. The starting choices let you hold Left and tap Forward for volume up or Back for volume down. Pick another held button or change either action if you like. Set the second row to **None** for a single combo. Use `*` for all programs, or enter a process name like `chrome.exe`.
+
+**Save combos & enable** adds the rules together without loading a replacement layout. Review any occupied triggers before confirming. Ordinary Forward and Back bindings stay in place. To edit one combo later, select the corresponding **Chord** row in the table. This also lets you give a combo a custom sequence or recording.
+
+Left and Right keep their native click and drag when their only assignments are chords. Hold over a blank area to avoid activating a control. Another mapping such as Left + Tap can still intercept normal dragging. Use Ctrl+Alt+F8 to pause.
+
+## Choose the action
+
+The top tabs describe what triggers the binding. The lower tabs set what happens when it runs.
+
+| Action source | How to use it |
+| --- | --- |
+| Preset | Select an action or use **Search presets**. Read the preview before saving. |
+| Custom action | Start from the current steps and edit them. **Add step** appends a preset, shortcut, click, delay, text, brightness change or launcher. Choose **Replace steps** to start fresh. |
+| Record macro | Capture a sequence, choose its timing and click **Use recording**. **Edit steps** turns the recording into an editable custom action. |
+
+In the editor, **Keep delays** preserves recorded or manually entered waits. **Instant** skips them. Select **Save & enable** to make a draft live. Custom steps and recordings retain their source in 1.2 profiles. Older hand-written sequences and recordings with no source label open as editable custom actions unless they match a preset.
+
+## Try a gesture
+
+Choose the button, set **Trigger → Gesture**, and click **Draw path**. Drag with the left button in the pad, release and choose **Use this path**. This sets the path without running an action. You can also type U, D, L or R in the Path field.
+
+For a quick check, use Forward, path `U` and the **Volume up** preset. Save the binding, hold Forward, move up at least one gesture step and release. Look at the footer for the recognized path or an unmatched gesture. Adjust **Timing → Gesture step** to change the threshold. Long presses and repeats can fire before a gesture if you wait too long to move. If volume works but brightness fails, your display may lack Windows WMI brightness controls.
+
+For safety, the editor accepts media, brightness and app switching from thumb buttons. Test actions that type, click, send other shortcuts or launch programs in another app. If the app reports a recognized binding but no output, check the selected device, app scope and whether the target runs elevated. Pressing a button while paused shows the observed device input. Click **Enable** to resume.
+
 ## Find or change an action
 
-- Open **Search presets** with **Ctrl+K** or start typing in the Preset field. Search `alt tab enter`, `brightness up`, a combination such as `ctrl shift t`, or part of a category name. Press Enter to use the first result. Review the steps before saving.
+- Open **Search presets** with **Ctrl+K** or start typing in the Action field. Search `alt tab enter`, `brightness up`, a combination such as `ctrl shift t`, or part of a category name. Press Enter to use the first result. Review the steps before saving.
 - Use **Ctrl+F** in the editor to filter saved bindings in this profile. Try `forward triple`, `chrome.exe` or part of a macro. Escape clears the filter.
 - **Review conflict** appears if a trigger is occupied. Select a current row to compare its steps with the proposed steps. **Keep editing** preserves your draft. **View existing** opens the current row after any unsaved changes are confirmed. **Replace & enable** updates the destination. Changing Back to an occupied Forward tap and approving replacement keeps Back unchanged.
 - **Instant** takes over a button for the selected app and modifiers. **Hold** and **Repeat** use the same timer. Review all affected rows before using **Replace all**. To keep both actions, choose another trigger, modifier or app. An app-specific rule takes precedence over the matching shared button inside that app.
@@ -86,7 +114,7 @@ Mouse and mixed bindings can coexist with keyboard shortcuts. Keyboard triggers 
 - **Gesture** accepts 1–12 directional letters. For `UR`, hold the button, move up at least 48 pixels, then right, then release. The dominant axis wins. An unmatched gesture is consumed.
 - **Timing** adjusts click window, hold threshold, repeat interval and gesture distance.
 
-Trigger inputs can include Left, Right, Middle, Back, Forward, additional numbered buttons, scroll and tilt. Wheel inputs use Tap or act as the second input of a chord. A mapped button intercepts its native down/up events. Missing tap bindings can replay a click on release. Avoid remapping Left or Right if you need native dragging or selection.
+Trigger inputs can include Left, Right, Middle, Back, Forward, additional numbered buttons, scroll and tilt. Wheel inputs use Tap or act as the second input of a chord. A mapped button usually intercepts its native down/up events. A chord-only Left or Right is passed through. Missing tap bindings can replay a click on release. Avoid remapping Left or Right if you need native dragging or selection.
 
 ## Record Alt+Tab or a longer macro
 
@@ -94,7 +122,7 @@ Trigger inputs can include Left, Right, Middle, Back, Forward, additional number
 2. Pick **Keyboard only**, **Mouse only** or **Keyboard + mouse**. Click the dark pad to start. The pad turns red.
 3. Hold Alt, tap Tab and release Alt. The focused pad intercepts supported keys so the shortcut can be captured without having to follow focus into another app. Click **Stop**.
 4. Pick **Instant** for no programmed pauses or **Recorded** for the original timing. **2x faster** halves the waits and **Half speed** doubles them.
-5. Click **Use recording**, inspect the key presses and releases, then **Save & enable**. You can change Playback later without re-recording. After cancellation, click Enable to resume.
+5. Click **Use recording**, inspect the key presses and releases, then **Save & enable**. You can change Timing later without re-recording. Closing the recorder restores previously active saved bindings.
 
 The recorder captures supported Windows virtual-key presses and releases, left/middle/right clicks and vertical scroll in the pad. It does not record the pointer path, drag duration, side buttons or activity in other windows. Clicks replay at the current pointer. Escape, loss of focus, 60 seconds or the step limit stops capture. Individual recorded pauses cap at 10 seconds. System-reserved combinations, IMEs and keyboard layouts can affect replay. Never record passwords.
 
@@ -127,6 +155,6 @@ Use up to 200 steps. See [engine.py](../mousechord/engine.py) for key names. Ins
 
 - Bindings live in `%LOCALAPPDATA%\MouseChord\bindings.json` as plain text. Export and import JSON for backups. Review every imported step. A profile can open programs, type text and click.
 - Global keyboard triggers use Windows RegisterHotKey. A temporary keyboard hook is used only while capturing in the recorder. Mouse mappings use a low-level mouse hook. No telemetry, auto-updater or background service is included.
-- MouseChord uses Windows Raw Input to identify mice and a hook to intercept candidate buttons. With multiple devices it matches input by edge and timing. Nearly simultaneous identical edges can be ambiguous. When the source packet is missing, it passes through a native input after a short timeout. Games reading raw input, proprietary controls and elevated apps may behave differently. Disable competing remaps for the same button. A vendor tool may be able to expose an extra button as a keyboard shortcut.
+- MouseChord uses Windows Raw Input to identify mice and a hook to intercept candidate buttons. Pointers with identical effective mappings share a single button and gesture state. Use the same mouse throughout a gesture or chord. When active profiles differ, MouseChord matches each button event to a device by edge and timing. Nearly simultaneous identical edges can be ambiguous. When the source packet is missing, it passes through a native input after a short timeout. Games reading raw input, proprietary controls and elevated apps may behave differently. Disable competing remaps for the same button. A vendor tool may be able to expose an extra button as a keyboard shortcut.
 - Brightness uses Windows WMI through a fixed PowerShell command on demand. Many external displays do not support this. There is no DDC/CI support in this release.
 - Test in a disposable document first. Pause cancels pending playback but cannot undo an action already sent. To reset a broken configuration, exit MouseChord and rename the settings file.

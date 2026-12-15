@@ -407,7 +407,6 @@ class Runtime:
             try:
                 play(action, token)
                 if not token.is_set():
-                    from mousechord.engine import VK
                     names = {VK[k]:v for k,v in (("volumeup","Volume up"),("volumedown","Volume down"),
                                                   ("mute","Mute"),("play","Play / pause"))}
                     cmd, arg = action[0]

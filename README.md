@@ -10,7 +10,7 @@
 
 Portable for Windows 10 and 11. The executable includes Python. No account, installer or vendor driver is required for a standard five-button mouse.
 
-![MouseChord editor with Back selected on the interactive button map](https://github.com/shdra06/MouseChord/releases/download/v1.1.0/Editor.png)
+![MouseChord editor with Back selected on the interactive button map](https://github.com/shdra06/MouseChord/releases/download/v1.2.0/Editor.png)
 
 ## Quick start
 
@@ -21,6 +21,14 @@ Portable for Windows 10 and 11. The executable includes Python. No account, inst
 **Want the switch to happen on button down?** Open **Layouts → Instant app switch → Replace & enable**. Export custom bindings first. Replacing a layout resets bindings and timing.
 
 **Ctrl + Alt + F8** pauses all bindings. Closing the editor leaves MouseChord running. Right-click its tray icon to resume or quit. Enable **Start with Windows** after moving the executable to its permanent folder.
+
+## Control volume with two thumb buttons
+
+Click **+ Create combo → Save combos & enable**. Hold Left over an empty area, then press Forward to raise volume or Back to lower it. Keep holding Left to repeat either action. Release Left and the thumb buttons return to their usual mappings.
+
+The combo builder adds both rules to the selected profile. A primary button used only for combos still clicks and drags normally. Choose a different held button in the builder to avoid sending that native click.
+
+Choose **Preset** for a ready-made action, **Custom action → Add step** for your own sequence or **Record macro** to capture input. For mouse gestures, select **Gesture → Draw path**, draw the movement, then choose an action and save.
 
 ## Make each mouse your own
 

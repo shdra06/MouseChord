@@ -349,6 +349,8 @@ class Engine:
         if b in self.pending and self.pending[b][2] is not rules:
             del self.pending[b]
         if not rules:
+            if self.notice and (b in ("Forward", "Back") or b.startswith("Button")):
+                self.notice(f"{b} · No matching binding. Check the mouse profile and app.")
             return False
         if "Instant" in rules:
             self.swallowed.add(b)

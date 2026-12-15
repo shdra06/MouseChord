@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0 — 2026-12-15
+
+**[Download MouseChord.exe for Windows x64](https://github.com/shdra06/MouseChord/releases/download/v1.2.0/MouseChord.exe)** · [Checksum](https://github.com/shdra06/MouseChord/releases/download/v1.2.0/SHA256SUMS.txt) · [Editor preview](https://github.com/shdra06/MouseChord/releases/download/v1.2.0/Editor.png)
+
+### Try the new volume combo
+
+Choose **+ Create combo → Save combos & enable**. Hold Left over empty space, then tap Forward for volume up or Back for volume down. Change either assignment in the builder. A chord-only Left or Right still sends its ordinary click and drag.
+
+### Fixes and editor changes
+
+- Shared bindings no longer wait for raw device matching when another pointer uses the same mapping. Different profiles still use device-specific routing.
+- Test media controls and app switching with the editor in focus. The footer reports recognized gestures and actions. Test typing and launcher macros in another app.
+- Choose **Preset**, **Custom action** or **Record macro**. Add individual steps or capture a sequence and select its playback speed.
+- Draw gestures on a practice pad and apply the recognized direction sequence to a binding.
+- Closing the macro recorder restores previously active saved bindings.
+
+Quit the old version from its tray icon before starting this one. Existing profiles carry over. Export a backup before editing, as older releases cannot read the new custom and recorded action labels. The portable build is unsigned. [Verify the download](https://github.com/shdra06/MouseChord#verify-a-download) · [Setup guide](https://github.com/shdra06/MouseChord/blob/v1.2.0/docs/guide.md) · [Hardware testing limits](https://github.com/shdra06/MouseChord/blob/v1.2.0/docs/verification.md)
+
 ## 1.1.0 — 2026-12-15
 
 **[Download MouseChord.exe for Windows x64](https://github.com/shdra06/MouseChord/releases/download/v1.1.0/MouseChord.exe)** · [SHA-256](https://github.com/shdra06/MouseChord/releases/download/v1.1.0/SHA256SUMS.txt) · [Editor preview](https://github.com/shdra06/MouseChord/releases/download/v1.1.0/Editor.png)

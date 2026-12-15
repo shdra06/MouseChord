@@ -16,6 +16,8 @@ A green workflow checks the specific revision it ran on. Use the [Actions histor
 
 The stress test measures the state machine with a counting callback. It cannot establish end-to-end switch latency, total resident memory, CPU use on a high-polling mouse or physical click reliability. Its allocation counter covers only traced Python allocations during the loop.
 
+The Windows callback regression test uses two simulated devices, a focused editor and no matching raw packets. It feeds pointer messages into the production callback, checks the playback queue and inspects the volume key batches with Windows output mocked. The UI smoke test saves both combo rows, changes the action source and draws an up-right path. Neither test changes the runner's system volume.
+
 ## Manual hardware checklist
 
 These checks need a real interactive desktop. Record OS build, mouse model, display type, keyboard layout and any competing remappers.
@@ -35,6 +37,8 @@ These checks need a real interactive desktop. Record OS build, mouse model, disp
 13. Connect two mice, use Identify for each and save different actions on their Back buttons. Interleave taps, hold one mouse and scroll the other, unplug during a hold, then reconnect. Verify keyboard triggers remain global and Use shared resets only one profile.
 14. Check extra numbered buttons with the editor paused. Compare advertised controls and observed events. Verify that a receiver or driver reporting only standard events does not cause phantom extra mappings.
 15. Search for `alt tab enter`, change Back to Forward and check that the review lists the previous Forward action. Cancel once, then replace. Verify Back is unchanged and verify the resulting profile after restarting.
+16. On a PC with a touchpad and a USB mouse, select All mice. Create the prefilled volume combo. Hold Left on blank space and alternate Forward and Back. Release Left, test normal dragging, then verify the original thumb-button behavior.
+17. Draw an upward gesture, assign Volume up, save it and test both with the editor focused and with a different app focused. Compare the footer with the actual volume indicator. Try an unassigned direction as well.
 
 Automated tests simulate device reports and layout factors. They do not certify routing on physical mice or rendering across real monitors. Device discovery uses [Raw Input](https://learn.microsoft.com/windows/win32/inputdev/about-raw-input), [HID capabilities](https://learn.microsoft.com/windows-hardware/drivers/ddi/hidpi/ns-hidpi-_hidp_caps) and [RAWMOUSE](https://learn.microsoft.com/windows/win32/api/winuser/ns-winuser-rawmouse).
 
