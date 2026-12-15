@@ -241,6 +241,7 @@ def extend_path(path, dx, dy, step):
 
 class Engine:
     def __init__(self, config, send, notice=None):
+        self.trace = None
         self.c = config
         self.profiles = compile_rules(config)
         self.send, self.notice = send, notice
@@ -266,6 +267,11 @@ class Engine:
             del self.down[b]
         self.pending.clear()
 
+    def fire(self, rules, mode):
+        if self.trace:
+            self.trace.fired(rules, mode)
+        self.send(rules[mode])
+
     def tick(self, now):
         for b, (due, count, rules) in list(self.pending.items()):
             if now >= due:
@@ -278,16 +284,19 @@ class Engine:
                     p.used = True
                     p.repeating = "Repeat" in p.rules
                     p.due = now + self.c["rate"]
-                    self.send(action)
+                    self.fire(p.rules, "Repeat" if p.repeating else "Hold")
 
     def taps(self, b, count, rules):
         while count:
             for n in range(count, 0, -1):
                 if TAPS[n-1] in rules:
-                    self.send(rules[TAPS[n-1]])
+                    self.fire(rules, TAPS[n-1])
                     count -= n
                     break
             else:
+                if self.trace:
+                    self.trace.log("Fallback", b, "No matching tap. " +
+                                   ("Use the original click." if b in BUTTONS else "No native replay for numbered buttons."))
                 if b in BUTTONS:
                     self.send([("click", b)])
                 count -= 1
@@ -299,6 +308,8 @@ class Engine:
             path = extend_path(p.path, x-p.x, y-p.y, self.c["step"])
             if path is None:
                 continue
+            if self.trace and path != p.path:
+                self.trace.log("Gesture", f"{b} · {path}", "Recognized movement. Release to finish.")
             if self.notice and path != p.path:
                 self.notice(f"{b} · Gesture {path} · release to run")
             p.path, p.x, p.y = path, x, y
@@ -313,19 +324,32 @@ class Engine:
             if p is None:
                 return False
             if b in self.transparent:
+                if self.trace and not p.used:
+                    self.trace.log("Native", b, "No second button pressed. Normal click or drag.")
                 return False
             if p.used:
                 return True
             if p.path:
                 action = p.rules.get("Gesture " + p.path)
                 if action:
-                    self.send(action)
+                    self.fire(p.rules, "Gesture " + p.path)
+                elif self.trace:
+                    paths = ", ".join(k[8:] for k in p.rules if k.startswith("Gesture "))
+                    self.trace.log("Skipped", b+" · "+p.path, f"No matching gesture. Available paths {paths}.")
                 elif self.notice:
                     self.notice(f"{b} · No action for gesture {p.path}. Check the path or Timing.")
                 return True
+            if self.trace:
+                elapsed = now - (p.due-self.c["hold"])
+                if "Hold" in p.rules or "Repeat" in p.rules:
+                    self.trace.log("Timing", b, f"Released at {elapsed} ms. Hold needs {self.c['hold']} ms.")
+                if any(k.startswith("Gesture ") for k in p.rules):
+                    self.trace.log("Timing", b, f"Movement below the {self.c['step']} gesture step. Checking taps.")
             count = 1 + self.pending.pop(b, (0, 0, None))[1]
             if any(k in p.rules for k in TAPS[count:]):
                 self.pending[b] = (now + self.c["gap"], count, p.rules)
+                if self.trace:
+                    self.trace.log("Waiting", b, f"{count} click(s). Waiting {self.c['gap']} ms for another press.")
             else:
                 self.taps(b, count, p.rules)
             return True
@@ -338,7 +362,7 @@ class Engine:
                 p.used, p.repeating = True, False
                 if b not in WHEEL:
                     self.swallowed.add(b)
-                self.send(action)
+                self.fire(p.rules, "Chord " + b)
                 return True
         local = self.profiles.get(app.lower(), {})
         glob = self.profiles.get("*", {})
@@ -346,6 +370,8 @@ class Engine:
         rules = local.get(key) or glob.get(key)
         if not rules and mods:
             rules = local.get(b) or glob.get(b)
+        if self.trace:
+            self.trace.choose(b, mods, app, rules)
         if b in self.pending and self.pending[b][2] is not rules:
             del self.pending[b]
         if not rules:
@@ -354,9 +380,9 @@ class Engine:
             return False
         if "Instant" in rules:
             self.swallowed.add(b)
-            self.send(rules["Instant"])
+            self.fire(rules, "Instant")
         elif b in WHEEL:
-            self.send(rules["Tap"])
+            self.fire(rules, "Tap")
         else:
             self.down[b] = Press(rules, x, y, now+self.c["hold"])
             if b in self.transparent:

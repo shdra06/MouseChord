@@ -124,6 +124,7 @@ class Editor:
         self.service = self.tray = self.poll_id = None
         self.startup = tk.BooleanVar(value=False)
         self.closed = False
+        self.tester = None
         self.message = tk.StringVar(value="Starting…")
         root.title(f"MouseChord  •  {__version__}")
         root.configure(bg=BG)
@@ -185,6 +186,7 @@ class Editor:
         for name, fn in (("Layouts", self.layouts), ("Timing", self.timing),
                          ("Import", self.import_file), ("Export", self.export), ("Help", self.help)):
             button(top, name, fn, flat=True).pack(side="left", padx=1)
+        button(top, "Live test", self.live_test).pack(side="left",padx=6)
         self.toggle = button(top, "Enable", self.pause, True)
         self.toggle.pack(side="right")
         self.badge = label(top, "●   PAUSED", -12, MUTED, True)
@@ -1202,6 +1204,13 @@ class Editor:
                  "Ctrl+Alt+F8 pauses all bindings. Minimize to keep remapping.",
               color=MUTED, justify="left").pack(anchor="w", pady=(12, 0))
 
+    def live_test(self):
+        if self.tester:
+            self.tester.w.lift()
+            return
+        from mousechord.tester import LiveTest
+        self.tester = LiveTest(self)
+
     def show(self):
         self.root.deiconify()
         self.root.lift()
@@ -1245,6 +1254,9 @@ class Editor:
             self.startup.set(not self.startup.get())
             self.change_startup()
         elif cmd == "pause":
+            if self.tester and self.tester.session.state != "Stopped":
+                self.request(None)
+                return
             if self.root.grab_current() and not self.active:
                 self.show()
                 self.message.set("Close the dialog before enabling bindings.")
@@ -1296,7 +1308,7 @@ class Editor:
                 if state != "notice":
                     self.active = state == "active"
                     self.toggle.configure(text="Pause" if self.active else "Enable")
-                    self.badge.configure(text="●   ACTIVE" if self.active else "●   PAUSED",
+                    self.badge.configure(text="●   ACTIVE" if self.active else "PREVIEW" if state=="preview" else "●   PAUSED",
                                          fg="#067d69" if self.active else MUTED)
                     self.sync_tray()
                     if state == "error":

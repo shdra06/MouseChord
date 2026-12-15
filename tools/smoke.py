@@ -152,6 +152,33 @@ def main():
         editor.load(0)
     assert not failures, failures
     print("Combo builder, action sources and drawn gesture OK")
+    find(root,"Live test").invoke()
+    root.update()
+    tester = editor.tester
+    assert tester is not None and tester.w.grab_current() == tester.w
+    trace = tester.session
+    assert not trace.live and trace.bounds[2]-trace.bounds[0] > 200, trace.bounds
+    x, y = trace.bounds[:2]
+    trace.input("Forward",True,10,x+70,y+145,"*","")
+    trace.motion(x+70,y+60,50)
+    trace.input("Forward",False,100,x+70,y+60,"*","")
+    trace.emit("Would run","Forward · Gesture U","Brighter")
+    root.after(90,root.quit)
+    root.mainloop()
+    assert tester.subject["text"] == "Forward · Gesture U", failures
+    assert tester.pad.find_withtag("stroke")
+    for i in range(245):
+        trace.emit("Down","Left",str(i))
+    root.after(400,root.quit)
+    root.mainloop()
+    assert len(tester.items) == 200, (len(tester.items),failures)
+    tester.clear()
+    assert not tester.items
+    tester.close()
+    root.update()
+    assert editor.tester is None and not failures, failures
+    print("Live test dialog, event history, pad and cleanup OK")
+
 
     editor.hide()
     root.update()
