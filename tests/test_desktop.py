@@ -38,13 +38,18 @@ class DesktopTests(unittest.TestCase):
 
     def test_tray_lifecycle_and_restart(self):
         # Native hidden window & icon handles, mocked Explorer only.
-        with patch.object(desktop, 'notify', return_value=True) as shell:
+        import os
+        test_class = f"{desktop.CLASS}.test.{os.getpid()}"
+        with patch.object(desktop, 'CLASS', test_class), \
+                patch.object(desktop, 'notify', return_value=True) as shell:
             tray = desktop.Tray()
             try:
                 self.assertTrue(tray.visible)
-                self.assertTrue(desktop.find(desktop.CLASS, None))
+                self.assertEqual(desktop.find(test_class, None), tray.hwnd)
                 tray.dispatch(tray.hwnd, desktop.RESTORE, 0, 0)
                 self.assertEqual(tray.commands.get_nowait(), "open")
+                tray.dispatch(tray.hwnd, 0x218, 7, 0)
+                self.assertEqual(tray.commands.get_nowait(), "resume")
                 tray.update(True, False)
                 self.assertEqual(shell.call_args.args[0], 1)
                 tray.dispatch(tray.hwnd, tray.restart, 0, 0)
@@ -54,7 +59,7 @@ class DesktopTests(unittest.TestCase):
             finally:
                 tray.close()
             self.assertEqual(shell.call_args.args[0], 2)
-            self.assertFalse(desktop.find(desktop.CLASS, None))
+            self.assertFalse(desktop.find(test_class, None))
 
     def test_explorer_unavailable(self):
         with patch.object(desktop, "notify", return_value=False):

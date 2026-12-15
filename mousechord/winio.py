@@ -8,7 +8,8 @@ import threading
 import time
 
 from mousechord.devices import Router, shared_profile
-from mousechord.engine import Engine, MODS, PANIC, VK, WHEEL, keyboard_rules, shortcut
+from mousechord.engine import Engine, MOD_BITS, MODS, PANIC, VK, WHEEL, keyboard_rules, shortcut
+from mousechord.focus import focus_target
 
 user = C.WinDLL("user32", use_last_error=True)
 kernel = C.WinDLL("kernel32", use_last_error=True)
@@ -49,12 +50,18 @@ class MouseEvent(C.Structure):
                 ("time", DWORD), ("extra", PTR)]
 
 
+ENUM_CB = C.WINFUNCTYPE(W.BOOL, HANDLE, LP)
 inject = api(user, "SendInput", UINT, UINT, C.POINTER(Input), C.c_int)
+set_cursor = api(user, "SetCursorPos", W.BOOL, C.c_int, C.c_int)
 foreground = api(user, "GetForegroundWindow", HANDLE)
+enum_windows = api(user, "EnumWindows", W.BOOL, ENUM_CB, LP)
+is_visible = api(user, "IsWindowVisible", W.BOOL, HANDLE)
 at_point = api(user, "WindowFromPoint", HANDLE, W.POINT)
 ancestor = api(user, "GetAncestor", HANDLE, HANDLE, UINT)
 class_name = api(user, "GetClassNameW", C.c_int, HANDLE, W.LPWSTR, C.c_int)
 window_pid = api(user, "GetWindowThreadProcessId", DWORD, HANDLE, C.POINTER(DWORD))
+find_child = api(user, "FindWindowExW", HANDLE, HANDLE, HANDLE, W.LPCWSTR, W.LPCWSTR)
+map_key = api(user, "MapVirtualKeyW", UINT, UINT, UINT)
 open_process = api(kernel, "OpenProcess", HANDLE, DWORD, W.BOOL, DWORD)
 image_name = api(kernel, "QueryFullProcessImageNameW", W.BOOL, HANDLE, DWORD,
                  W.LPWSTR, C.POINTER(DWORD))
@@ -118,9 +125,73 @@ def executable(process_id):
         close(handle)
 
 
+def window_exe(hwnd, process_id):
+    exe = executable(process_id)
+    if exe == "applicationframehost.exe" and hwnd:
+        core = find_child(hwnd, None, "Windows.UI.Core.CoreWindow", None)
+        if core:
+            child_pid = pid(core)
+            if child_pid and child_pid != process_id:
+                child_exe = executable(child_pid)
+                if child_exe != "*":
+                    return child_exe
+    return exe
+
+
+IGNORED_APPS = {
+    "applicationframehost.exe", "lockapp.exe", "searchhost.exe",
+    "shellexperiencehost.exe", "startmenuexperiencehost.exe", "textinputhost.exe",
+}
+
+
+def running_apps():
+    seen = set()
+    own = os.getpid()
+
+    def visit(hwnd, _lp):
+        if is_visible(hwnd):
+            process_id = pid(hwnd)
+            if process_id and process_id != own:
+                exe = window_exe(hwnd, process_id)
+                if exe and exe != "*" and exe not in IGNORED_APPS:
+                    seen.add(exe)
+        return True
+
+    cb = ENUM_CB(visit)
+    enum_windows(cb, 0)
+    return sorted(seen)
+
+
 def mods():
     return "+".join(m for m in MODS if key_state(VK[m]) & 0x8000 or
                     (m == "win" and key_state(92) & 0x8000))
+
+
+def mod_bits():
+    return sum(MODS[m] for m in mods().split("+") if m)
+
+
+SAFE_SWITCH_KEYS = {
+    (1, (9,)),   # alt+tab
+    (5, (9,)),   # alt+shift+tab
+    (3, (9,)),   # ctrl+alt+tab (sticky Alt+Tab overlay)
+    (7, (9,)),   # ctrl+alt+shift+tab
+    (8, (9,)),   # win+tab
+    (1, (27,)),  # alt+esc
+}
+
+
+def is_media_key(cmd, arg):
+    return cmd == "keys" and len(arg) == 1 and 173 <= arg[0] <= 179
+
+
+def is_switch_key(cmd, arg):
+    if cmd != "keys" or len(arg) < 2 or arg[-1] in MOD_BITS or any(k not in MOD_BITS for k in arg[:-1]):
+        return False
+    mask = 0
+    for k in arg[:-1]:
+        mask |= MOD_BITS[k]
+    return (mask, (arg[-1],)) in SAFE_SWITCH_KEYS
 
 
 def now():
@@ -130,7 +201,8 @@ def now():
 def key(vk, up=False, scan=0):
     extended = 33 <= vk <= 40 or vk in (44, 45, 46, 91, 92, 93, 111, 144, 163, 165) or 166 <= vk <= 183
     flags = (4 if scan else int(extended)) | (2 if up else 0)
-    return Input(1, Data(key=Keyboard(vk, scan, flags, 0, 0)))
+    hw_scan = scan if scan else (map_key(vk, 0) if vk else 0)
+    return Input(1, Data(key=Keyboard(vk, hw_scan, flags, 0, 0)))
 
 
 def send(events):
@@ -149,8 +221,10 @@ def send(events):
         raise RuntimeError("Input blocked or incomplete. Check target app permissions.")
 
 
-def keys(codes):
-    send([key(k) for k in codes] + [key(k, True) for k in reversed(codes)])
+def keys(codes, held_bits=0):
+    active = [k for k in codes if not (MOD_BITS.get(k, 0) & held_bits)] if held_bits else codes
+    send_codes = active or codes
+    send([key(k) for k in send_codes] + [key(k, True) for k in reversed(send_codes)])
 
 
 def type_text(value):
@@ -172,7 +246,12 @@ def forward(button, down, delta):
     send([Input(0, Data(mouse=Mouse(0, 0, data, flag if down else flag*2, 0, 0)))])
 
 
-def click(button):
+def click(arg):
+    if isinstance(arg, tuple):
+        button, x, y = arg
+        set_cursor(x, y)
+    else:
+        button = arg
     if button in WHEEL:
         flag = 0x1000 if button in WHEEL[2:] else 0x800
         delta = 120 if button in ("WheelUp", "WheelRight") else -120
@@ -186,9 +265,11 @@ def click(button):
 
 def switcher():
     hwnd = foreground()
+    if not hwnd:
+        return None
     buf = C.create_unicode_buffer(128)
     class_name(hwnd, buf, len(buf))
-    if buf.value in ("MultitaskingViewFrame", "TaskSwitcherWnd"):
+    if buf.value in ("MultitaskingViewFrame", "TaskSwitcherWnd", "XamlExplorerHostIslandWindow"):
         if executable(pid(hwnd)) in ("explorer.exe", "shellexperiencehost.exe"):
             return hwnd
     return None
@@ -227,21 +308,38 @@ def light(delta):
 
 def play(steps, cancelled):
     held = []
+    failed = False
     try:
         _play(steps, cancelled, held)
+    except Exception:
+        failed = True
+        raise
     finally:
         if held:
-            send([key(code, True) for code in reversed(held)])
+            try:
+                send([key(code, True) for code in reversed(held)])
+            except RuntimeError:
+                if not failed:
+                    raise
 
 
 def _play(steps, cancelled, held):
     for cmd, arg in steps:
         if cancelled.is_set():
             break
-        if not held and cmd in ("keys", "text", "switch", "confirm", "click", "down"):
-            # Do not release physical modifiers or mix them into the output.
+        held_bits = 0
+        if not held and cmd in ("keys", "text", "switch", "confirm", "down") and not is_media_key(cmd, arg):
+            # Wait for physical modifiers unless they are already part of a keys chord.
+            wanted_bits = 0
+            if cmd == "keys":
+                for k in arg:
+                    wanted_bits |= MOD_BITS.get(k, 0)
             deadline = now() + 1800
-            while mods():
+            while True:
+                active_bits = mod_bits()
+                if not (active_bits & ~wanted_bits):
+                    held_bits = active_bits & wanted_bits
+                    break
                 if cancelled.wait(.01):
                     return
                 if now() >= deadline:
@@ -249,16 +347,16 @@ def _play(steps, cancelled, held):
         if cancelled.is_set():
             break
         if cmd == "down":
+            send([key(arg)])
             if arg not in held:
                 held.append(arg)
-            send([key(arg)])
         elif cmd == "up":
             send([key(arg, True)])
             held.remove(arg)
         elif cmd in ("switch", "confirm"):
             switch(cmd == "confirm", cancelled)
         elif cmd == "keys":
-            keys(arg)
+            keys(arg, held_bits) if held_bits else keys(arg)
         elif cmd == "text":
             type_text(arg)
         elif cmd == "click":
@@ -267,6 +365,8 @@ def _play(steps, cancelled, held):
             light(arg)
         elif cmd == "open":
             os.startfile(arg)
+        elif cmd == "focus":
+            focus_target(arg)
         elif cmd == "wait":
             cancelled.wait(arg/1000)
 
@@ -274,10 +374,15 @@ def _play(steps, cancelled, held):
 def decode(message, data):
     if message in (0x20a, 0x20e):
         delta = C.c_short(data >> 16).value
+        if not delta:
+            return None, False
         return (("WheelUp" if delta > 0 else "WheelDown") if message == 0x20a
                 else ("WheelRight" if delta > 0 else "WheelLeft")), True
     if message in (0x20b, 0x20c):
-        return ("Back" if data >> 16 == 1 else "Forward"), message == 0x20b
+        xbtn = data >> 16
+        if xbtn not in (1, 2):
+            return None, False
+        return ("Back" if xbtn == 1 else "Forward"), message == 0x20b
     return {0x201: ("Left", True), 0x202: ("Left", False),
             0x204: ("Right", True), 0x205: ("Right", False),
             0x207: ("Middle", True), 0x208: ("Middle", False)}.get(message, (None, False))
@@ -286,14 +391,16 @@ def decode(message, data):
 def safe_in_editor(action):
     # Let people try switching, sound and brightness without typing into an
     # editable field, clicking a control or running a launcher by accident.
-    return all(cmd in ("switch", "confirm", "light", "noop", "wait") or
-               (cmd == "keys" and len(arg) == 1 and 173 <= arg[0] <= 179)
+    return all(cmd in ("switch", "confirm", "light", "focus", "noop", "wait")
+               or is_media_key(cmd, arg) or is_switch_key(cmd, arg)
                for cmd, arg in action)
 
 
 class Runtime:
     """One message pump owns all hook state. Only the worker sends input."""
     test = None
+    intercepted = None
+    has_gestures = True
 
     def __init__(self):
         self.status = queue.SimpleQueue()
@@ -303,6 +410,8 @@ class Runtime:
         self.token = threading.Event()
         self.closing = threading.Event()
         self.engine = None
+        self.intercepted = set()
+        self.has_gestures = False
         self.route = self.listener = None
         self.identify_until = 0
         self.last_seen = 0
@@ -329,7 +438,33 @@ class Runtime:
         if self.tid:
             post(self.tid, 0x8003, 0, 0)
 
+    def _native(self, button, down, delta):
+        try:
+            forward(button, down, delta)
+        except RuntimeError as exc:
+            test = self.test
+            if test:
+                test.emit("Blocked", button, str(exc))
+            self.notice(str(exc))
+
+    def _refresh_intercepted(self):
+        engines = self.route.engines.values() if self.route else ([self.engine] if self.engine else ())
+        controls = set()
+        gestures = False
+        for engine in engines:
+            for profile in engine.profiles.values():
+                for trigger, rules in profile.items():
+                    controls.add(trigger.split("+")[-1])
+                    for mode in rules:
+                        if mode.startswith("Chord "):
+                            controls.add(mode[6:])
+                        elif mode.startswith("Gesture "):
+                            gestures = True
+        self.intercepted = controls
+        self.has_gestures = gestures
+
     def rebuild(self):
+        had_route = self.route is not None
         if self.route:
             old, self.route = self.route, None
             old.cancel(stop=True)
@@ -337,12 +472,19 @@ class Runtime:
             return
         mice = list(self.listener.items.values()) if self.listener else []
         shared = shared_profile(self.config, mice)
-        self.engine = Engine(shared or self.config, self.enqueue, self.notice)
         test = self.test
+        current = getattr(self, "engine", None)
+        if (not had_route and shared is not None and not test and current
+                and current.c == shared and current.notice == self.notice):
+            self._refresh_intercepted()
+            self.schedule()
+            return
+        self.engine = Engine(shared or self.config, self.enqueue, self.notice)
         if shared is None:
             # Preview never suppresses native input, so it must never replay it.
-            native = (lambda *args: None) if test and not test.live else forward
+            native = (lambda *args: None) if test and not test.live else self._native
             self.route = Router(self.config, mice, self.enqueue, native, self.notice)
+        self._refresh_intercepted()
         if test:
             test.reset_state()
             test.labels.clear()
@@ -383,7 +525,7 @@ class Runtime:
             process = pid(current)
             if not pressed or not self.identify_until or self.identify_until < t:
                 engine = route.engines[mouse.handle] if route else self.engine
-                app = executable(process) if engine.profiles.keys() - {"*"} else "*"
+                app = window_exe(current, process) if engine.profiles.keys() - {"*"} else "*"
                 if route:
                     pos = route.position.get(mouse.handle, (0, 0))
                 else:
@@ -392,7 +534,7 @@ class Runtime:
                     pos = point.x, point.y
                 modifiers = mods() if pressed else ""
                 if test:
-                    app = test.app if not test.live else executable(process)
+                    app = test.app if not test.live else window_exe(current, process)
                     if button.startswith("Button"):
                         test.input(button, pressed, t, point.x, point.y, app, modifiers)
                 engine.event(button, pressed, t, *pos, app, modifiers)
@@ -446,10 +588,15 @@ class Runtime:
             name = test.labels.get(id(action), "Input action") if test else ""
             if token.is_set():
                 continue
-            if now() - created > 800 or foreground() != target:
+            if now() - created > 800:
                 if test:
-                    test.emit("Skipped", name, "Queued over 800 ms." if now()-created>800
-                              else "The foreground window changed before playback.")
+                    test.emit("Skipped", name, "Queued over 800 ms.")
+                continue
+            is_global = all(cmd in ("light", "open", "focus", "noop") or is_media_key(cmd, arg)
+                            for cmd, arg in action)
+            if not is_global and foreground() != target:
+                if test:
+                    test.emit("Skipped", name, "The foreground window changed before playback.")
                 continue
             try:
                 play(action, token)
@@ -458,7 +605,7 @@ class Runtime:
                                                   ("mute","Mute"),("play","Play / pause"))}
                     cmd, arg = action[0]
                     label = {"confirm":"Switch apps", "switch":"Switch apps", "light":"Brightness",
-                             "noop":"Input disabled"}.get(cmd, "Action sent")
+                             "focus":"Focused tab/window", "noop":"Input disabled"}.get(cmd, "Action sent")
                     if cmd == "keys" and len(arg) == 1:
                         label = names.get(arg[0], label)
                     if test:
@@ -486,6 +633,8 @@ class Runtime:
                 self.status.put(("notice", str(exc)))
         if self.engine:
             self.engine.cancel()
+        self.intercepted = set()
+        self.has_gestures = False
         for index in self.registered:
             unregister(None, index)
         self.registered.clear()
@@ -511,19 +660,28 @@ class Runtime:
             return
         self.token = threading.Event()
         self.config = config
-        self.engine = Engine(config, self.enqueue)
+        self.engine = Engine(config, self.enqueue, self.notice)
         self.context = None
         preview = test and not test.live
+        warnings = []
         if not register(None, 1, PANIC[0] | 0x4000, PANIC[1]):
-            if not preview:
-                raise RuntimeError("Ctrl+Alt+F8 is occupied. Free it before enabling bindings.")
-            test.emit("Warning", "Pause shortcut unavailable", "Ctrl+Alt+F8 is occupied. Escape closes preview.")
+            if preview:
+                test.emit("Warning", "Pause shortcut unavailable", "Ctrl+Alt+F8 is occupied. Escape closes preview.")
+            else:
+                warnings.append("Ctrl+Alt+F8 is occupied; use Pause or the tray menu.")
         shortcuts = {} if preview else keyboard_rules(config)
         for index, (pair, action) in enumerate(shortcuts.items(), 2):
             if not register(None, index, pair[0] | 0x4000, pair[1]):
                 name = next(row[1] for row in config["rules"]
                             if row[1].startswith("Key ") and shortcut(row[1][4:]) == pair)
-                raise RuntimeError(name + " is already reserved. Choose another shortcut.")
+                if not (self.engine.profiles or config.get("devices") or test):
+                    raise RuntimeError(name + " is already reserved. Choose another shortcut.")
+                msg = name + " is already reserved; mouse bindings stay active."
+                if test:
+                    test.emit("Warning", name + " unavailable", msg)
+                else:
+                    warnings.append(msg)
+                continue
             self.registered[index] = action
         if self.engine.profiles or config.get("devices") or test:
             self.hook = install(14, self.callback, get_module(None), 0)
@@ -536,6 +694,8 @@ class Runtime:
             self.status.put(("active" if test.live else "preview", "Live test · "+test.state))
             return
         self.status.put(("active", "Listening. Ctrl + Alt + F8 pauses all bindings."))
+        for warning in warnings:
+            self.notice(warning)
 
     def check_focus(self):
         current = foreground()
@@ -572,10 +732,14 @@ class Runtime:
         t = now()
         modifiers = mods() if pressed else ""
         scoped = route.apps if route else e.profiles.keys() - {"*"}
-        app = test.app if preview else executable(process) if process and (scoped or test) else "*"
+        app = test.app if preview else window_exe(current, process) if process and (scoped or test) else "*"
         delta = C.c_short(event.data >> 16).value if b in WHEEL else 0
         if test:
             test.input(b, pressed, t, x, y, app, modifiers, delta)
+        if not preview and b in ("Left", "Right"):
+            active_pid = process or (pid(current) if current else 0)
+            if active_pid and window_exe(current, active_pid) == "screenclippinghost.exe":
+                return False
         transparent = b in (route or e).transparent
         if pressed and not preview and not transparent and b not in ("Back", "Forward", "Middle"):
             external = process != os.getpid() and not keep_native(b, event.pt)
@@ -601,22 +765,27 @@ class Runtime:
     def mouse(self, code, message, address):
         if code == 0 and self.active:
             try:
-                e, test = self.engine, self.test
-                if message != 0x200 or e.down or (test and test.down):
+                e, route, test = self.engine, self.route, self.test
+                if message == 0x200:
+                    want_move = (test and test.down) or (self.has_gestures and (
+                        e.down or (route and any(eng.down for eng in route.engines.values()))))
+                    if want_move:
+                        event = MouseEvent.from_address(address)
+                        if not (event.flags & 1):
+                            if test:
+                                test.motion(event.pt.x, event.pt.y, now())
+                            e.move(event.pt.x, event.pt.y)
+                else:
                     event = MouseEvent.from_address(address)
-                    if event.flags & 1:
-                        if test and message != 0x200 and test.inside(event.pt.x, event.pt.y):
-                            b, pressed = decode(message, event.data)
-                            if b and pressed:
+                    b, pressed = decode(message, event.data)
+                    if b:
+                        if event.flags & 1:
+                            if test and test.inside(event.pt.x, event.pt.y) and pressed:
                                 test.emit("Ignored", b, "Synthetic input. Driver software may be converting this button.")
-                    elif message == 0x200:
-                        if test:
-                            test.motion(event.pt.x, event.pt.y, now())
-                        e.move(event.pt.x, event.pt.y)
-                    else:
-                        b, pressed = decode(message, event.data)
-                        if b and self.button_event(b, pressed, event):
-                            return 1
+                        elif (test or self.intercepted is None or b in self.intercepted or b in e.down
+                              or b in e.pending or b in e.swallowed or (route and b in route.blocked)):
+                            if self.button_event(b, pressed, event):
+                                return 1
             except Exception as exc:
                 self.active = False
                 self.token.set()

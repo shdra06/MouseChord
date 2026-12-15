@@ -4,7 +4,8 @@ import unittest
 from mousechord.bindings import combo_plan
 from mousechord.devices import describe
 from mousechord.diagnostics import TestSession as Session, action_name
-from mousechord.engine import DEFAULT, Engine, parse
+from mousechord.engine import Engine, parse
+from mousechord.templates import STARTER as DEFAULT
 
 
 class TraceTests(unittest.TestCase):
@@ -108,8 +109,11 @@ class TraceTests(unittest.TestCase):
         self.assertEqual([e.subject for e in self.events("Matched")],["Button8 · Instant","WheelDown · Tap"])
 
     def test_no_text_or_launcher_payload(self):
-        for script in ("text private message", "open C:/private", "source Custom\nkeys ctrl+a\ntext private"):
-            self.assertNotIn("private",action_name(script))
+        from mousechord.templates import ACTIONS
+        for script in ("text private message", "open C:/private",
+                       "focus private secret tab", "source Custom\nkeys ctrl+a\ntext private"):
+            self.assertNotIn("private", action_name(script))
+        self.assertEqual(action_name(ACTIONS["Jump to Google Meet"]), "Jump to Google Meet")
 
     def test_session_is_bounded_and_contains_no_device_path(self):
         m = describe(4,"private-usb-path",8,True)

@@ -30,17 +30,7 @@ PRESETS = {
 }
 DEFAULT = {
     "gap": 260, "hold": 480, "step": 48, "rate": 140,
-    "rules": [
-        ["*", "Back", "Tap", "confirm"],
-        ["*", "Back", "Hold", "keys win+tab"],
-        ["*", "Forward", "Tap", "keys browserforward"],
-        ["*", "Forward", "Double", "keys play"],
-        ["*", "Forward", "Triple", "keys mute"],
-        ["*", "Forward", "Chord WheelUp", "keys volumeup"],
-        ["*", "Forward", "Chord WheelDown", "keys volumedown"],
-        ["*", "Forward", "Gesture U", "light 10"],
-        ["*", "Forward", "Gesture D", "light -10"],
-    ],
+    "rules": [],
 }
 
 VK = {chr(i).lower(): i for i in [*range(48, 58), *range(65, 91)]}
@@ -54,7 +44,11 @@ VK.update(ctrl=17, shift=16, alt=18, win=91, tab=9, enter=13, space=32,
 
 VK.update(lctrl=162, rctrl=163, lshift=160, rshift=161, lalt=164, ralt=165,
           rwin=92, capslock=20, printscreen=44, scrolllock=145, numlock=144,
-          apps=93, pause=19, comma=188, period=190, slash=191, quote=222,
+          apps=93, pause=19, clear=12, sleep=95, oem102=226,
+          browserrefresh=168, browserstop=169, browsersearch=170, browserfavorites=171,
+          browserhome=172, stop=178, launchmail=180, launchmedia=181,
+          launchapp1=182, launchapp2=183,
+          comma=188, period=190, slash=191, quote=222,
           semicolon=186, backtick=192, lbracket=219, rbracket=221, backslash=220,
           multiply=106, add=107, subtract=109, decimal=110, divide=111)
 VK.update({f"num{i}": 96+i for i in range(10)})
@@ -115,9 +109,18 @@ def parse(script):
                 arg = round(arg * factor)
                 if not arg:
                     continue
-        elif cmd == "click" and arg in BUTTONS + WHEEL:
-            pass
-        elif cmd in ("open", "text") and 0 < len(arg) <= 1024:
+        elif cmd == "click":
+            parts = arg.split()
+            if len(parts) == 1 and parts[0] in BUTTONS + WHEEL:
+                arg = parts[0]
+            elif len(parts) == 3 and parts[0] in BUTTONS:
+                x, y = int(parts[1]), int(parts[2])
+                if not (-32768 <= x <= 32767 and -32768 <= y <= 32767):
+                    raise ValueError("Out of range: " + line)
+                arg = (parts[0], x, y)
+            else:
+                raise ValueError("Invalid step: " + line)
+        elif cmd in ("open", "text", "focus") and 0 < len(arg) <= 1024:
             pass
         elif cmd in ("noop", "switch", "confirm") and not arg:
             pass
@@ -354,7 +357,10 @@ class Engine:
                 self.taps(b, count, p.rules)
             return True
 
-        if b in self.down or b in self.swallowed:
+        if b in self.swallowed:
+            # A fresh press means Windows dropped the earlier release (e.g. over UAC/elevated window).
+            self.swallowed.discard(b)
+        if b in self.down:
             return True
         for p in reversed(self.down.values()):
             action = p.rules.get("Chord " + b)

@@ -15,10 +15,10 @@ Portable for Windows 10 and 11. The executable includes Python. No account, inst
 ## Quick start
 
 1. Download the executable and [verify its checksum](#verify-a-download). Quit any older copy before launching the new one.
-2. Start MouseChord. Click a button on the mouse diagram, pick **Search presets** or **Record macro**, then **Save & enable**.
-3. Click **Hide to tray**. With two apps open, tap **Back** to switch between them.
+2. Start MouseChord. Click a button on the mouse diagram, pick an action (**Preset**, **Key combo**, **Custom steps**, or **Record macro**), then click **Save & enable** (auto-saves as **Config 1**).
+3. Click **Hide to tray**. Use **Configs** or the **Config** picker to create, rename, and switch custom button layouts cleanly.
 
-**Want the switch to happen on button down?** Open **Layouts → Instant app switch → Replace & enable**. Export custom bindings first. Replacing a layout resets bindings and timing.
+**Want a button trigger to jump straight to an open browser tab (such as Google Meet)?** Pick **Jump to Google Meet** in **Preset** or add **`focus <tab or window>`** in **Custom steps**.
 
 **Ctrl + Alt + F8** pauses all bindings. Closing the editor leaves MouseChord running. Right-click its tray icon to resume or quit. Enable **Start with Windows** after moving the executable to its permanent folder.
 
@@ -40,23 +40,16 @@ Choose **Preset** for a ready-made action, **Custom action → Add step** for yo
 
 - **Identify** selects the next mouse you move. The diagram uses controls reported by Windows. Plugging in another mouse refreshes the list.
 - **All mice** sets the shared layout. Pick one mouse and save a binding to give it a separate profile. Choose **Use shared** to go back.
-- **Ctrl+K** finds presets by name, shortcut or category. Try `alt tab enter` or `brightness up`. **Ctrl+F** filters saved bindings by button, trigger, action or app.
+- **Ctrl+K** finds presets by name, shortcut or category. Try `alt tab enter`, `meet` or `brightness up`. **Ctrl+F** filters saved bindings by button, trigger, action or app. **Ctrl+N** adds a binding and **Ctrl+S** saves.
 - **Review conflict** shows the current and proposed assignments, including their macro steps. You can keep editing, open the existing binding or explicitly replace the affected rows.
 
 The diagram is a schematic. Extra buttons depend on the device driver sending distinct input. See [device detection and profiles](docs/guide.md#device-detection-and-profiles) for limitations.
 
-## Try the default layout
+## Build your own custom configs
 
-| Input | Action |
-| --- | --- |
-| Tap Back | Switch apps on release |
-| Hold Back | Open Task View |
-| Double-click Forward | Play or pause |
-| Triple-click Forward | Mute or unmute |
-| Hold Forward and scroll | Adjust volume |
-| Hold Forward, move up or down, then release | Change brightness on supported displays |
+MouseChord starts cleanly with no hardcoded bindings or forced layouts. Your first **Save & enable** saves into **Config 1**, and you can create, rename, inspect compact per-button summaries (**Changed** vs **Normal (default)**), and switch between multiple configs (**Config 1**, **Config 2**, ...) at any time.
 
-Choose from **seven layouts** and **127 templates**, or mix mouse buttons, keyboard shortcuts, gestures and per-app rules. The focused recorder supports instant playback, recorded timing, double speed and half speed.
+Choose from curated presets (including **Jump to Google Meet** across open browsers), custom **Key combo** capture (`Press keys…`), editable **Custom steps** (`focus`, `keys`, `click`, `text`, `open`, `wait`, `light`), per-button multi-triggers (`Tap`, `Double`, `Triple`, `Hold`, `Repeat`, `Chord`, `Gesture`, `Instant`), customizable **Timing** presets (**Snappy 280 ms**, **Standard 480 ms**, **Relaxed 700 ms**), or **Record macro** for keys and screen clicks.
 
 ## Verify a download
 

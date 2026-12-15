@@ -1,4 +1,5 @@
 """Windows CI smoke test. No keyboard or mouse events are synthesized."""
+import copy
 import os
 import time
 import tracemalloc
@@ -6,7 +7,8 @@ import tkinter as tk
 from unittest.mock import patch
 
 from mousechord import winio
-from mousechord.engine import DEFAULT, Engine
+from mousechord.engine import Engine
+from mousechord.templates import STARTER as DEFAULT
 from mousechord.editor import Editor
 from mousechord.devices import describe
 from mousechord.recorder import record
@@ -17,6 +19,10 @@ def main():
     failures = []
     root.report_callback_exception = lambda kind, exc, tb: failures.append(str(exc))
     editor = Editor(root, check=True)
+    assert editor.config["rules"] == [], editor.config["rules"]
+    editor.shared = editor.config = copy.deepcopy(DEFAULT)
+    editor.refresh()
+    editor.load(0)
     root.update()
     for size in ("960x632", "1170x810"):
         root.geometry(size)
@@ -241,41 +247,39 @@ def main():
             editor.exit()
     print("Scaled editor layouts OK")
 
-    # CI only, short-lived hook with all outputs disabled.
-    if os.environ.get("GITHUB_ACTIONS") == "true":
-        with patch.object(winio, "play"):
-            service = winio.Runtime()
-            try:
-                config = dict(DEFAULT, rules=[["*", "Key ctrl+shift+f10", "Tap", "noop"],
-                                              ["*", "Back", "Tap", "noop"]])
-                service.request(config)
-                def next_state():
-                    while True:
-                        status = service.status.get(timeout=5)
-                        if status[0] in ("active", "paused", "error", "preview"):
-                            return status
-                state, message = next_state()
-                assert service.listener, "Raw Input listener missing"
-                assert state == "active", message
-                from mousechord.diagnostics import TestSession
-                dry = TestSession()
-                service.request(config,test=dry)
-                assert next_state()[0]=="preview" and service.hook
-                assert dry.state=="Preview" and not service.registered
-                watch = TestSession(live=True)
-                service.request(config,test=watch,ending=dry)
-                assert next_state()[0]=="active" and watch.state=="Live"
-                assert dry.state=="Stopped" and service.registered
-                service.request(config,ending=watch)
-                assert next_state()[0]=="active" and service.test is None
-                assert watch.state=="Stopped"
-                print("Live test preview, real monitor and normal mode transitions OK")
-                service.request(None)
-                assert next_state()[0] == "paused"
-                assert not service.hook and not service.registered
-                print("Hook and hotkey lifecycle OK")
-            finally:
-                service.stop()
+    # Short-lived live hook and test-session lifecycle with all outputs disabled.
+    with patch.object(winio, "play"):
+        service = winio.Runtime()
+        try:
+            config = dict(DEFAULT, rules=[["*", "Back", "Tap", "noop"]])
+            service.request(config)
+            def next_state():
+                while True:
+                    status = service.status.get(timeout=5)
+                    if status[0] in ("active", "paused", "error", "preview"):
+                        return status
+            state, message = next_state()
+            assert service.listener, "Raw Input listener missing"
+            assert state == "active", message
+            from mousechord.diagnostics import TestSession
+            dry = TestSession()
+            service.request(config, test=dry)
+            assert next_state()[0] == "preview" and service.hook
+            assert dry.state == "Preview" and not service.registered
+            watch = TestSession(live=True)
+            service.request(config, test=watch, ending=dry)
+            assert next_state()[0] == "active" and watch.state == "Live"
+            assert dry.state == "Stopped"
+            service.request(config, ending=watch)
+            assert next_state()[0] == "active" and service.test is None
+            assert watch.state == "Stopped"
+            print("Live test preview, real monitor and normal mode transitions OK")
+            service.request(None)
+            assert next_state()[0] == "paused"
+            assert not service.hook and not service.registered
+            print("Hook and hotkey lifecycle OK")
+        finally:
+            service.stop()
 
     sent = 0
 

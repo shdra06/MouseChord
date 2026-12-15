@@ -15,8 +15,8 @@ def action_name(script):
     kind, speed, body = unpack(script)
     lines = body.splitlines()
     commands = [line.strip().partition(" ")[0] for line in lines if line.strip()]
-    if "text" in commands or "open" in commands:
-        # A single custom step can contain private text or a file path.
+    if "text" in commands or "open" in commands or ("focus" in commands and title(body).startswith("focus ")):
+        # A single custom step can contain private text, paths, or window titles.
         name = " → ".join(commands[:6]) + (" …" if len(commands) > 6 else "")
     elif kind == "Recording" or (len(commands) > 1 and title(body).startswith("Macro")):
         name = f"{len(commands)} steps · " + " → ".join(commands[:6])

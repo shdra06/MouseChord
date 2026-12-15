@@ -172,6 +172,8 @@ class Tray:
             self.commands.put("open")
         elif msg == CALLBACK and lp == 0x205:
             self.popup()
+        elif msg == 0x218 and wp in (7, 18):  # WM_POWERBROADCAST resume
+            self.commands.put("resume")
         elif self.restart and msg == self.restart:
             self.visible = False
             self.commands.put("restart")

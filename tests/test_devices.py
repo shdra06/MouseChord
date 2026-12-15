@@ -4,6 +4,7 @@ from unittest import TestCase
 from mousechord.bindings import conflicts, keywords, matches, merge, title
 from mousechord.devices import describe, identity, mouse_only, raw_edges, Router
 from mousechord.engine import DEFAULT, compile_rules, parse
+from mousechord.templates import STARTER as STARTER_CONFIG
 
 
 class Capabilities(TestCase):
@@ -45,7 +46,7 @@ class Routing(TestCase):
     def setUp(self):
         self.actions, self.passed = [], []
         a, b = (describe(i, str(i), 5, True) for i in (1, 2))
-        config = dict(DEFAULT, devices={b.key:dict(DEFAULT,rules=[["*", "Back", "Tap", "switch"]])})
+        config = dict(STARTER_CONFIG, devices={b.key:dict(STARTER_CONFIG,rules=[["*", "Back", "Tap", "switch"]])})
         self.r = Router(config, [a,b], self.actions.append, lambda *args: self.passed.append(args))
 
     def edge(self, h, t, b="Back", down=True, early=False):
@@ -112,10 +113,36 @@ class Routing(TestCase):
         self.assertFalse(self.actions)
         self.assertEqual(self.passed, [("Back", True, 0), ("Back", False, 0)])
 
+    def test_unmatched_button_does_not_block_later_device_events(self):
+        self.r.hook("Back", True, 0, 0, 0, "*", "")
+        self.r.hook("Forward", True, 5, 0, 0, "*", "")
+        self.r.raw(1, "Forward", True, 50)
+        self.r.hook("Forward", False, 55, 0, 0, "*", "")
+        self.r.raw(1, "Forward", False, 56)
+        self.r.tick(400)
+        self.assertEqual(self.actions, [parse("keys browserforward")])
+        self.assertTrue(self.r.missed)
+        self.assertEqual(self.passed, [("Back", True, 0)])
+
+    def test_absolute_pointer_motion_does_not_jump_from_origin(self):
+        self.r.motion(1, 30000, 30000, absolute=True)
+        self.edge(1, 100, "Forward")
+        self.r.motion(1, 30010, 30005, absolute=True)
+        self.edge(1, 120, "Forward", down=False)
+        self.r.tick(500)
+        self.assertEqual(self.actions, [parse("keys browserforward")])
+
+    def test_first_absolute_sample_during_press_sets_anchor(self):
+        self.edge(1, 100, "Forward")
+        self.r.motion(1, 30000, 30000, absolute=True)
+        self.edge(1, 120, "Forward", down=False)
+        self.r.tick(500)
+        self.assertEqual(self.actions, [parse("keys browserforward")])
+
 
 class Review(TestCase):
     def test_forward_edit_keeps_back(self):
-        rows = DEFAULT["rules"]
+        rows = STARTER_CONFIG["rules"]
         proposed = ["*", "Forward", "Tap", "switch"]
         self.assertEqual(conflicts(rows, proposed, 0), [2])
         with self.assertRaises(ValueError):
@@ -128,7 +155,7 @@ class Review(TestCase):
         compile_rules(dict(DEFAULT, rules=result))
 
     def test_instant_replaces_all_competing_triggers(self):
-        rows = DEFAULT["rules"]
+        rows = STARTER_CONFIG["rules"]
         result, i = merge(rows, ["*", "Forward", "Instant", "switch"], None, replace=True)
         self.assertEqual(i, 2)
         self.assertEqual(len(result), 3)
@@ -152,7 +179,7 @@ class Review(TestCase):
         self.assertEqual(title("speed Instant\nswitch"), "Switch apps")
 
     def test_instant_from_existing_tap_reviews_entire_button(self):
-        rows = DEFAULT["rules"]
+        rows = STARTER_CONFIG["rules"]
         proposal = ["*", "Back", "Instant", "confirm"]
         self.assertEqual(conflicts(rows, proposal, 0), [0, 1])
         result, i = merge(rows, proposal, 0, True)
@@ -162,14 +189,14 @@ class Review(TestCase):
 
 
 class ComboTests(TestCase):
-    def plan(self, config=DEFAULT):
+    def plan(self, config=STARTER_CONFIG):
         from mousechord.bindings import combo_plan
         return combo_plan(config,"Left",[("Forward","keys volumeup"),("Back","keys volumedown")])
 
     def test_default_pair_adds_without_reset(self):
         data, _, hits = self.plan()
         self.assertFalse(hits)
-        self.assertEqual(data["rules"][:-2], DEFAULT["rules"])
+        self.assertEqual(data["rules"][:-2], STARTER_CONFIG["rules"])
         self.assertEqual(self.plan(data)[0], data)
         self.assertEqual(self.plan(data)[2], [])
 
@@ -183,8 +210,8 @@ class ComboTests(TestCase):
         from mousechord.bindings import combo_plan
         for pair in ([("Back","noop"),("Back","switch")],[("Left","noop")],[("Back","invalid")]):
             with self.assertRaises(ValueError):
-                combo_plan(DEFAULT,"Left",pair)
-        self.assertEqual(len(DEFAULT["rules"]),9)
+                combo_plan(STARTER_CONFIG,"Left",pair)
+        self.assertEqual(len(STARTER_CONFIG["rules"]),9)
 
     def test_left_click_and_drag_are_native(self):
         from mousechord.engine import Engine
@@ -216,9 +243,9 @@ class ComboTests(TestCase):
     def test_distinct_profiles_keep_combo_local(self):
         from mousechord.devices import shared_profile
         a,b = describe(1,"one",5,True),describe(2,"two",3,False)
-        self.assertIs(shared_profile(DEFAULT,[a,b]),DEFAULT)
-        self.assertIsNotNone(shared_profile(dict(DEFAULT,devices={a.key:mouse_only(DEFAULT)}),[a,b]))
-        separate = dict(DEFAULT,devices={a.key:self.plan()[0]})
+        self.assertIs(shared_profile(STARTER_CONFIG,[a,b]),STARTER_CONFIG)
+        self.assertIsNotNone(shared_profile(dict(STARTER_CONFIG,devices={a.key:mouse_only(STARTER_CONFIG)}),[a,b]))
+        separate = dict(STARTER_CONFIG,devices={a.key:self.plan()[0]})
         self.assertIsNone(shared_profile(separate,[a,b]))
         self.assertIs(shared_profile(separate,[a]),separate["devices"][a.key])
 
@@ -234,7 +261,7 @@ class ComboTests(TestCase):
     def test_unmatched_gesture_feedback(self):
         from mousechord.engine import Engine
         sent, hints = [], []
-        e = Engine(DEFAULT,sent.append,hints.append)
+        e = Engine(STARTER_CONFIG,sent.append,hints.append)
         e.event("Forward",True,0)
         e.move(60,0)
         e.event("Forward",False,100)

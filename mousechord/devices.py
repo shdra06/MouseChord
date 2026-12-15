@@ -117,6 +117,8 @@ class Router:
                 self.blocked[button] = self.blocked.get(button, 0)+1
         elif self.blocked.get(button):
             self.blocked[button] -= 1
+            if not self.blocked[button]:
+                del self.blocked[button]
         else:
             return False
         self.waiting.append((button, pressed, t, x, y, app, mods, delta))
@@ -130,16 +132,21 @@ class Router:
         self.match(t)
 
     def match(self, t):
-        while self.early and t-self.early[0][2] > 35:
+        while self.early and t-self.early[0][2] > 85:
             self.early.popleft()
+        remaining = deque()
+        blocked_buttons = set()
         while self.waiting:
-            entry = self.waiting[0]
+            entry = self.waiting.popleft()
             b, down, when, x, y, app, mods, delta = entry
-            pair = next((p for p in self.early if p[:2] == (b, down)
-                         and -15 <= p[2]-when <= 75), None)
+            pair = None
+            if b not in blocked_buttons:
+                pair = next((p for p in self.early if p[:2] == (b, down)
+                             and -15 <= p[2]-when <= 75), None)
             if pair is None and t-when < 80:
-                break
-            self.waiting.popleft()
+                blocked_buttons.add(b)
+                remaining.append(entry)
+                continue
             if pair is not None:
                 self.early.remove(pair)
                 handle = pair[3]
@@ -162,12 +169,24 @@ class Router:
                 if (down and n) or (not down and n > 1):
                     continue
             self.native(b, down, delta)
+        self.waiting = remaining
 
     def motion(self, handle, dx, dy, absolute=False):
         engine = self.engines.get(handle)
-        if engine and engine.down:
+        if not engine:
+            return
+        if absolute:
+            first = handle not in self.position
+            self.position[handle] = (dx, dy)
+            if engine.down:
+                if first:
+                    for p in engine.down.values():
+                        p.x, p.y = dx, dy
+                else:
+                    engine.move(dx, dy)
+        elif engine.down:
             x, y = self.position.get(handle, (0, 0))
-            pos = (dx, dy) if absolute else (x+dx, y+dy)
+            pos = (x+dx, y+dy)
             self.position[handle] = pos
             engine.move(*pos)
 

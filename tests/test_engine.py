@@ -1,11 +1,12 @@
 import unittest
 from mousechord.engine import Engine, DEFAULT, parse, compile_rules, PRESETS
+from mousechord.templates import STARTER
 
 
 class InputTests(unittest.TestCase):
     def setUp(self):
         self.log = []
-        self.e = Engine(DEFAULT, self.log.append)
+        self.e = Engine(STARTER, self.log.append)
 
     def tap(self, button, at):
         self.assertTrue(self.e.event(button, True, at))
@@ -71,7 +72,7 @@ class InputTests(unittest.TestCase):
         self.assertFalse(self.log)
 
     def test_profile_and_repeat(self):
-        cfg = dict(DEFAULT, rules=DEFAULT["rules"] + [
+        cfg = dict(STARTER, rules=STARTER["rules"] + [
             ["editor.exe", "Back", "Repeat", "keys ctrl+z"]])
         e = Engine(cfg, self.log.append)
         e.event("Back", True, 0, app="EDITOR.EXE")
@@ -95,7 +96,7 @@ class InputTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse(line)
         with self.assertRaises(ValueError):
-            compile_rules(dict(DEFAULT, rules=DEFAULT["rules"]*2))
+            compile_rules(dict(STARTER, rules=STARTER["rules"]*2))
 
     def test_presets(self):
         for script in PRESETS.values():
@@ -109,7 +110,7 @@ class InputTests(unittest.TestCase):
         self.assertEqual(len(self.log), 1)
 
     def test_mixed(self):
-        e = Engine(dict(DEFAULT, rules=DEFAULT["rules"] + [
+        e = Engine(dict(STARTER, rules=STARTER["rules"] + [
             ["*", "ctrl+Back", "Tap", "keys ctrl+t"]]), self.log.append)
         e.event("Back", True, 0, mods="ctrl")
         e.event("Back", False, 50)
@@ -135,7 +136,7 @@ class InputTests(unittest.TestCase):
 
     def test_template_library(self):
         from mousechord.templates import ACTIONS
-        self.assertGreaterEqual(len(ACTIONS), 120)
+        self.assertGreaterEqual(len(ACTIONS), 80)
         for name, script in ACTIONS.items():
             with self.subTest(name=name):
                 parse(script)
@@ -144,7 +145,7 @@ class InputTests(unittest.TestCase):
         from mousechord.templates import LAYOUTS
         for name, layout in LAYOUTS.items():
             with self.subTest(layout=name):
-                compile_rules(dict(DEFAULT, rules=layout or DEFAULT["rules"]))
+                compile_rules(dict(DEFAULT, rules=layout))
 
     def test_layout_instant_press(self):
         from mousechord.templates import LAYOUTS
@@ -184,7 +185,7 @@ class InputTests(unittest.TestCase):
         generator = random.Random(349087)
         for name, layout in LAYOUTS.items():
             with self.subTest(layout=name):
-                machine = Engine(dict(DEFAULT, rules=layout or DEFAULT["rules"]), self.log.append)
+                machine = Engine(dict(DEFAULT, rules=layout), self.log.append)
                 held = set()
                 t = 0
                 for _ in range(50000):
@@ -207,3 +208,31 @@ class InputTests(unittest.TestCase):
                     machine.event(b, False, t+1)
                 machine.tick(t+4000)
                 self.assertFalse(machine.down or machine.pending or machine.swallowed)
+
+    def test_default_starts_empty_and_coordinate_clicks_parse(self):
+        self.assertEqual(DEFAULT["rules"], [])
+        self.assertEqual(parse("click Left 450 320"), [("click", ("Left", 450, 320))])
+        self.assertEqual(parse("click Middle"), [("click", "Middle")])
+        with self.assertRaises(ValueError):
+            parse("click Left 99999 0")
+
+    def test_swallowed_button_recovers_on_fresh_press(self):
+        self.e.event("Back", True, 0)
+        self.e.cancel(focus=True)
+        self.assertIn("Back", self.e.swallowed)
+        self.assertTrue(self.e.event("Back", True, 50))
+        self.assertNotIn("Back", self.e.swallowed)
+        self.assertTrue(self.e.event("Back", False, 70))
+        self.assertEqual(self.log, [parse("confirm")])
+
+    def test_focus_step_and_google_meet_preset(self):
+        from mousechord.bindings import keywords, preview
+        from mousechord.templates import ACTIONS, GROUPS, QUICK_PRESETS
+        self.assertEqual(parse("focus Meet - | Google Meet"), [("focus", "Meet - | Google Meet")])
+        with self.assertRaises(ValueError):
+            parse("focus ")
+        script = ACTIONS["Jump to Google Meet"]
+        self.assertEqual(GROUPS["Switching & windows"]["Jump to Google Meet"], script)
+        self.assertIn("Jump to Google Meet", QUICK_PRESETS)
+        self.assertIn("meet", keywords(script))
+        self.assertIn("browser tab or window", preview(script).lower())

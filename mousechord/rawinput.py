@@ -178,7 +178,11 @@ class Listener:
                         C.sizeof(Header)) != C.sizeof(packet):
                 return
             h = packet.header.device
-            if packet.header.kind or h not in self.items:
+            if packet.header.kind:
+                return
+            if h not in self.items:
+                if h and not self.pending:
+                    self.scan()
                 return
             t = now()
             mouse = self.items[h]

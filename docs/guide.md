@@ -63,9 +63,10 @@ The top tabs describe what triggers the binding. The lower tabs set what happens
 
 | Action source | How to use it |
 | --- | --- |
-| Preset | Select an action or use **Search presets**. Read the preview before saving. |
-| Custom action | Start from the current steps and edit them. **Add step** appends a preset, shortcut, click, delay, text, brightness change or launcher. Choose **Replace steps** to start fresh. |
-| Record macro | Capture a sequence, choose its timing and click **Use recording**. **Edit steps** turns the recording into an editable custom action. |
+| Preset | Select an action or use **Search presets** (**Ctrl+K**). Read the preview before saving. |
+| Key combo | Click **Press keys…** (or type `alt+c`, `ctrl+shift+k`, `f5`) for single shortcuts without leaving your chair. |
+| Custom steps | Start from the current steps and edit them. **Add step…** inserts a preset, shortcut, **Focus tab or window** (`focus`), click, delay, text, brightness change or launcher. |
+| Record macro | Capture keyboard keys and screen clicks (ignoring Start/Stop), pick playback speed, and click **Use recording**. **Edit steps** turns the recording into editable custom steps. |
 
 In the editor, **Keep delays** preserves recorded or manually entered waits. **Instant** skips them. Select **Save & enable** to make a draft live. Custom steps and recordings retain their source in 1.2 profiles. Older hand-written sequences and recordings with no source label open as editable custom actions unless they match a preset.
 
@@ -99,19 +100,11 @@ Look in the notification area's hidden icons if necessary. If the icon cannot be
 
 Startup is optional and per user. Move the executable to its permanent folder **before** enabling startup. Moving it later requires updating the startup path from the new copy. The setting uses the MouseChord value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` and the `--tray` flag. Windows Startup Apps settings or organizational policy may override it. Disable startup before removing the executable. Profile exports exclude this machine-specific preference.
 
-## What the side buttons do
+## Configs, timing, and reset
 
-| Everyday input | Action |
-| --- | --- |
-| Back tap | Switch apps on release with guarded Enter fallback |
-| Back hold | Task View after 480 ms |
-| Forward tap | Browser forward |
-| Forward double-click | Play or pause |
-| Forward triple-click | Mute or unmute |
-| Hold Forward and scroll | Volume up or down |
-| Hold Forward, move up or down, release | Brightness ±10 on supported displays |
-
-All other buttons retain their native behavior in this layout. The other layouts are **Instant app switch**, **Browser**, **Music & brightness**, **Edit & write**, **Mixed • multitask** and **Keyboard only**. The layout picker previews the exact bindings before replacement.
+- **Custom Configs:** Saving updates your active custom configuration (**Config 1**, **Config 2**, ...). Use the **Config** bar or **Configs** in the top menu to create, rename, inspect compact **Changed** vs **Normal (default)** summaries, and switch cleanly between setups.
+- **Timing & Hold:** Click **Timing** (or the inline `Hold: … ms · Change…` link) to switch between **Snappy (280 ms)**, **Standard (480 ms)**, and **Relaxed (700 ms)** or fine-tune Hold, Tap gap, Repeat interval, and Gesture step.
+- **Reset…:** Reset a single binding row, clear all rules on a single button (**Reset button**), clear the active profile, or run **Total reset** back to empty defaults.
 
 ### Why the app switch commits
 
@@ -175,6 +168,7 @@ keys ctrl+c
 | `wait 250` | Wait 250 milliseconds at recorded speed |
 | `light -5` | Reduce brightness by five points |
 | `open calc.exe` | Open a trusted app, file or URL |
+| `focus Meet - | Google Meet` | Jump to a matching browser tab or top-level window |
 | `noop` | Suppress the trigger |
 
 Use up to 200 steps. See [engine.py](../mousechord/engine.py) for key names. Instant playback skips wait steps. OS processing, app launch, switcher checks and hardware access still take time. Playback is serialized. Under load, pending actions older than 800 ms are discarded to limit stale clicks.

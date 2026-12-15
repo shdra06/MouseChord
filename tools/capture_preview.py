@@ -4,11 +4,16 @@ from ctypes import wintypes as W
 import tkinter as tk
 from PIL import Image
 
+import copy
 from mousechord.editor import Editor
+from mousechord.templates import STARTER
 from mousechord.winio import user, api, HANDLE
 
 root = tk.Tk()
 editor = Editor(root, check=True)
+editor.shared = editor.config = copy.deepcopy(STARTER)
+editor.refresh()
+editor.load(0)
 root.geometry("1170x810+0+0")
 editor.message.set("Ctrl + Alt + F8 pauses all bindings.")
 root.update()

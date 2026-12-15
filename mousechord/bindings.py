@@ -8,8 +8,12 @@ def title(script):
     kind, _, script = unpack(script)
     if kind == "Recording":
         return f"Recording · {len(script.splitlines())} steps"
-    return next((k for k,v in ACTIONS.items() if v == script),
-                script.split("\n")[0] if "\n" not in script else f"Macro · {len(script.splitlines())} steps")
+    matched = next((k for k, v in ACTIONS.items() if v == script), None)
+    if matched:
+        return matched
+    if "\n" not in script and script.startswith("keys "):
+        return "Key · " + " + ".join(k.title() for k in script[5:].split("+"))
+    return script.split("\n")[0] if "\n" not in script else f"Macro · {len(script.splitlines())} steps"
 
 
 def conflicts(rows, proposed, editing=None):
@@ -58,9 +62,16 @@ def keywords(script):
     from mousechord.templates import GROUPS
     action = unpack(script)[2]
     alias = {"confirm": "alt tab enter switch apps windows",
-             "switch": "alt tab previous window multitask"}
+             "switch": "alt tab previous window multitask",
+             "keys ctrl+alt+tab": "alt tab switcher overlay sticky stay open",
+             "keys alt+tab": "alt tab switch apps"}
     if action.startswith("light "):
         return "display brightness " + ("decrease lower down dim" if "-" in action else "increase raise up brighter")
+    if action.startswith("focus "):
+        target = action[6:].lower()
+        extra = ("google meet call video browser tab switch focus window" if "meet" in target
+                 else "focus tab browser window switch app")
+        return "Switching & windows " + extra + " " + target
     groups = " ".join(g for g, items in GROUPS.items() if action in items.values())
     return groups + " " + alias.get(action, "")
 
@@ -88,6 +99,8 @@ def preview(script):
     """Readable preset descriptions. The executable steps stay separate."""
     labels = {"switch": "Switch to the previous app and release Alt.",
               "confirm": "Switch apps with Alt + Tab. Press Enter only if the Windows switcher stays open.",
+              "keys ctrl+alt+tab": "Open the Windows Alt + Tab switcher and keep it open on screen.",
+              "keys alt+tab": "Press Alt + Tab to toggle straight to the previous app (use ctrl+alt+tab to keep the Alt + Tab screen open).",
               "noop": "Block this input.",
               "keys volumeup": "Raise the system volume by one step.",
               "keys volumedown": "Lower the system volume by one step.",
@@ -100,10 +113,15 @@ def preview(script):
             line = labels[step]
         elif cmd == "keys":
             line = "Press " + " + ".join(k.title() for k in arg.split("+"))
+        elif cmd == "click":
+            parts = arg.split()
+            line = f"Click {parts[0]} at ({parts[1]}, {parts[2]})" if len(parts) == 3 else f"Click {arg}"
         elif cmd == "wait":
             line = "Wait " + arg + " ms"
         elif cmd == "light":
             line = f"Change display brightness by {int(arg):+d}% on supported screens."
+        elif cmd == "focus":
+            line = "Find and jump to open browser tab or window matching: " + arg
         else:
             line = step.capitalize() if not arg else cmd.title()+" "+arg
         lines.append(line)
