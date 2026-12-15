@@ -1,12 +1,13 @@
 """Binding comparisons shared by the editor, imports and search."""
 import re
-from mousechord.engine import shortcut
+from mousechord.engine import shortcut, unpack, compile_rules
 from mousechord.templates import ACTIONS
 
 
 def title(script):
-    if script.startswith("speed "):
-        script = script.partition("\n")[2]
+    kind, _, script = unpack(script)
+    if kind == "Recording":
+        return f"Recording · {len(script.splitlines())} steps"
     return next((k for k,v in ACTIONS.items() if v == script),
                 script.split("\n")[0] if "\n" not in script else f"Macro · {len(script.splitlines())} steps")
 
@@ -55,10 +56,29 @@ def matches(query, *fields):
 
 def keywords(script):
     from mousechord.templates import GROUPS
-    action = script.partition("\n")[2] if script.startswith("speed ") else script
+    action = unpack(script)[2]
     alias = {"confirm": "alt tab enter switch apps windows",
              "switch": "alt tab previous window multitask"}
     if action.startswith("light "):
         return "display brightness " + ("decrease lower down dim" if "-" in action else "increase raise up brighter")
     groups = " ".join(g for g, items in GROUPS.items() if action in items.values())
     return groups + " " + alias.get(action, "")
+
+def combo_plan(config, leader, pairs, app="*"):
+    """Plan both actions together. Leave other rows and timing intact."""
+    if not pairs or len(set(b for b, _ in pairs)) != len(pairs):
+        raise ValueError("Choose different buttons for the two actions.")
+    if any(b == leader for b, _ in pairs):
+        raise ValueError("The held button and the second button must be different.")
+    rows = list(config["rules"])
+    replaced, index = [], None
+    for b, action in pairs:
+        row = [app.lower() or "*", leader, "Chord "+b, action]
+        hits = conflicts(rows, row)
+        for i in hits:
+            if rows[i] != row:
+                replaced.append(rows[i])
+        rows, index = merge(rows, row, None, replace=True)
+    data = dict(config, rules=rows)
+    compile_rules(data)
+    return data, index, replaced

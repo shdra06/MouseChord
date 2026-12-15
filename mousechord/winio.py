@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 
-from mousechord.devices import Router
+from mousechord.devices import Router, shared_profile
 from mousechord.engine import Engine, MODS, PANIC, VK, WHEEL, keyboard_rules, shortcut
 
 user = C.WinDLL("user32", use_last_error=True)
@@ -283,6 +283,14 @@ def decode(message, data):
             0x207: ("Middle", True), 0x208: ("Middle", False)}.get(message, (None, False))
 
 
+def safe_in_editor(action):
+    # Let people try switching, sound and brightness without typing into an
+    # editable field, clicking a control or running a launcher by accident.
+    return all(cmd in ("switch", "confirm", "light", "noop", "wait") or
+               (cmd == "keys" and len(arg) == 1 and 173 <= arg[0] <= 179)
+               for cmd, arg in action)
+
+
 class Runtime:
     """One message pump owns all hook state. Only the worker sends input."""
     def __init__(self):
@@ -326,13 +334,14 @@ class Runtime:
         if not self.active:
             return
         mice = list(self.listener.items.values()) if self.listener else []
-        config = self.config
-        if len(mice) == 1:
-            config = config.get("devices", {}).get(mice[0].key, config)
-        self.engine = Engine(config, self.enqueue)
-        if len(mice) > 1:
-            self.route = Router(config, mice, self.enqueue, forward)
+        shared = shared_profile(self.config, mice)
+        self.engine = Engine(shared or self.config, self.enqueue, self.notice)
+        if shared is None:
+            self.route = Router(self.config, mice, self.enqueue, forward, self.notice)
         self.schedule()
+
+    def notice(self, message):
+        self.status.put(("notice", message))
 
     def raw_button(self, mouse, button, pressed, t):
         if pressed and (button not in WHEEL or t-self.last_seen >= 80):
@@ -342,9 +351,9 @@ class Runtime:
         if not self.active or not (route or button.startswith("Button")):
             return
         current = self.check_focus()
-        if button.startswith("Button"):
+        if button.startswith("Button") or (route and button in route.transparent):
             process = pid(current)
-            if not pressed or process != os.getpid():
+            if not pressed or not self.identify_until or self.identify_until < t:
                 engine = route.engines[mouse.handle] if route else self.engine
                 app = executable(process) if engine.profiles.keys() - {"*"} else "*"
                 if route:
@@ -377,7 +386,11 @@ class Runtime:
         if self.closing.is_set() or self.token.is_set():
             return
         try:
-            self.tasks.put_nowait((self.token, action, now(), foreground()))
+            target = foreground()
+            if pid(target) == os.getpid() and not safe_in_editor(action):
+                self.notice("Binding recognized. Switch to another app to run this action safely.")
+                return
+            self.tasks.put_nowait((self.token, action, now(), target))
         except queue.Full:
             if now() - self.last_busy >= 1000:
                 self.last_busy = now()
@@ -393,6 +406,16 @@ class Runtime:
                 continue
             try:
                 play(action, token)
+                if not token.is_set():
+                    from mousechord.engine import VK
+                    names = {VK[k]:v for k,v in (("volumeup","Volume up"),("volumedown","Volume down"),
+                                                  ("mute","Mute"),("play","Play / pause"))}
+                    cmd, arg = action[0]
+                    label = {"confirm":"Switch apps", "switch":"Switch apps", "light":"Brightness",
+                             "noop":"Input disabled"}.get(cmd, "Action sent")
+                    if cmd == "keys" and len(arg) == 1:
+                        label = names.get(arg[0], label)
+                    self.notice("Applied · " + (label if len(action)==1 else "Macro"))
             except Exception as exc:
                 self.status.put(("notice", str(exc)))
 
@@ -446,7 +469,7 @@ class Runtime:
     def check_focus(self):
         current = foreground()
         if self.context is not None and current != self.context:
-            self.engine.cancel()
+            self.engine.cancel(focus=True)
             if getattr(self, "route", None):
                 self.route.cancel()
         self.context = current
@@ -477,10 +500,19 @@ class Runtime:
                             if b:
                                 current = self.check_focus()
                                 process = pid(current) if pressed else 0
-                                if not pressed or (process != os.getpid() and not keep_native(b, event.pt)):
+                                transparent = b in (self.route or e).transparent
+                                external = process != os.getpid() and not keep_native(b, event.pt)
+                                chord = any("Chord "+b in p.rules for engine in
+                                            (self.route.engines.values() if self.route else [e])
+                                            for p in engine.down.values())
+                                if (not pressed or transparent or b in ("Back", "Forward", "Middle") or
+                                        (chord and b in WHEEL) or external):
                                     scoped = self.route.apps if self.route else e.profiles.keys() - {"*"}
                                     app = executable(process) if process and scoped else "*"
-                                    if self.route:
+                                    if self.route and transparent:
+                                        # Raw input tracks this native primary button per device.
+                                        blocked = False
+                                    elif self.route:
                                         delta = C.c_short(event.data >> 16).value
                                         blocked = self.route.hook(b, pressed, now(), x, y, app,
                                                                   mods() if pressed else "", delta=delta)

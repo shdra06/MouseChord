@@ -212,3 +212,4 @@ def record(root, accept):
     for title, callback in (("Cancel", close), ("Stop", stop), ("Use recording", finish)):
         ttk.Button(controls, text=title, command=callback).pack(side="left", padx=4)
     monitor()
+    return w

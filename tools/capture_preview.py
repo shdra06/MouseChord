@@ -37,3 +37,7 @@ if len(preview.quantize(128).getcolors()) < 30:
     raise RuntimeError("Editor preview looks blank")
 preview.save("Editor.png")
 print(f"Editor preview {width} x {height}")
+import base64
+payload = base64.b64encode(open("Editor.png","rb").read()).decode()
+for i in range(0,len(payload),4096):
+    print("VIEWDATA="+payload[i:i+4096])

@@ -63,18 +63,33 @@ MOD_BITS = {18: 1, 164: 1, 165: 1, 17: 2, 162: 2, 163: 2, 16: 4, 160: 4,
 SPEEDS = {"Recorded": 1, "Instant": 0, "2x faster": 0.5, "Half speed": 2}
 
 
+def unpack(script):
+    """Action kind and playback timing are independent of the trigger."""
+    kind = None
+    if script.startswith("source "):
+        line, _, script = script.partition("\n")
+        kind = line[7:]
+        if kind not in ("Custom", "Recording"):
+            raise ValueError("Choose Custom or Recording for the action source.")
+    speed = "Recorded"
+    if script.startswith("speed "):
+        line, _, script = script.partition("\n")
+        speed = line[6:]
+        if speed not in SPEEDS:
+            raise ValueError("Choose a playback speed.")
+    return kind, speed, script
+
+
 def parse(script):
     steps = []
     held = set()
-    factor = 1
+    _, speed, script = unpack(script.strip())
+    factor = SPEEDS[speed]
     for line in script.strip().splitlines():
         if not line.strip():
             continue
         cmd, _, arg = line.strip().partition(" ")
         arg = arg.strip()
-        if cmd == "speed" and not steps and arg in SPEEDS:
-            factor = SPEEDS[arg]
-            continue
         if held and cmd not in ("down", "up", "wait", "click"):
             raise ValueError("Release held keys before the next action.")
         if cmd in ("down", "up"):
@@ -216,18 +231,39 @@ class Press:
     repeating: bool = False
 
 
+def extend_path(path, dx, dy, step):
+    """Use the same distance and direction rules in the editor and live hook."""
+    if max(abs(dx), abs(dy)) < step:
+        return None
+    d = ("R" if dx > 0 else "L") if abs(dx) > abs(dy) else ("D" if dy > 0 else "U")
+    return path if path.endswith(d) or len(path) > 12 else path+d
+
+
 class Engine:
-    def __init__(self, config, send):
+    def __init__(self, config, send, notice=None):
         self.c = config
         self.profiles = compile_rules(config)
-        self.send = send
+        self.send, self.notice = send, notice
+        self.transparent = set()
+        for b in ("Left", "Right"):
+            groups = [r for profile in self.profiles.values()
+                      for key, r in profile.items() if key.split("+")[-1] == b]
+            if groups and all(k.startswith("Chord ") for r in groups for k in r):
+                self.transparent.add(b)
         self.down = {}
         self.pending = {}
         self.swallowed = set()
 
-    def cancel(self):
-        self.swallowed.update(self.down)
-        self.down.clear()
+    def cancel(self, focus=False):
+        # A native click often focuses another window before the second button.
+        # Keep only transparent, global leaders, never an app's pending action.
+        for b, p in list(self.down.items()):
+            if b in self.transparent:
+                if focus and any(r is p.rules for r in self.profiles.get("*", {}).values()):
+                    continue
+            else:
+                self.swallowed.add(b)
+            del self.down[b]
         self.pending.clear()
 
     def tick(self, now):
@@ -257,16 +293,15 @@ class Engine:
                 count -= 1
 
     def move(self, x, y):
-        for p in self.down.values():
+        for b, p in self.down.items():
             if p.used or not any(k.startswith("Gesture ") for k in p.rules):
                 continue
-            dx, dy = x-p.x, y-p.y
-            if max(abs(dx), abs(dy)) < self.c["step"]:
+            path = extend_path(p.path, x-p.x, y-p.y, self.c["step"])
+            if path is None:
                 continue
-            d = ("R" if dx > 0 else "L") if abs(dx) > abs(dy) else ("D" if dy > 0 else "U")
-            if not p.path.endswith(d) and len(p.path) <= 12:
-                p.path += d
-            p.x, p.y = x, y
+            if self.notice and path != p.path:
+                self.notice(f"{b} · Gesture {path} · release to run")
+            p.path, p.x, p.y = path, x, y
 
     def event(self, b, pressed, now, x=0, y=0, app="*", mods=""):
         self.tick(now)
@@ -277,12 +312,16 @@ class Engine:
             p = self.down.pop(b, None)
             if p is None:
                 return False
+            if b in self.transparent:
+                return False
             if p.used:
                 return True
             if p.path:
                 action = p.rules.get("Gesture " + p.path)
                 if action:
                     self.send(action)
+                elif self.notice:
+                    self.notice(f"{b} · No action for gesture {p.path}. Check the path or Timing.")
                 return True
             count = 1 + self.pending.pop(b, (0, 0, None))[1]
             if any(k in p.rules for k in TAPS[count:]):
@@ -318,4 +357,6 @@ class Engine:
             self.send(rules["Tap"])
         else:
             self.down[b] = Press(rules, x, y, now+self.c["hold"])
+            if b in self.transparent:
+                return False
         return True

@@ -51,6 +51,16 @@ def mouse_only(config):
             "rules": [row[:] for row in config["rules"] if not row[1].startswith("Key ")]}
 
 
+def shared_profile(config, mice):
+    """A virtual pointer or touchpad should not force shared inputs through Raw Input."""
+    profiles = config.get("devices", {})
+    active = [profiles.get(m.key, config) for m in mice]
+    first = active[0] if active else config
+    if any(c is not first and mouse_only(c) != mouse_only(first) for c in active[1:]):
+        return None
+    return first
+
+
 def raw_edges(flags, delta, bits, previous):
     for i, name in enumerate(STANDARD):
         if flags & (1 << (2*i)):
@@ -75,12 +85,16 @@ class Router:
     Native edges of a mouse with no matching rule are forwarded immediately.
     Never infer identity from the last device that moved.
     """
-    def __init__(self, config, devices, send, native):
+    def __init__(self, config, devices, send, native, notice=None):
         self.native = native
-        self.engines = {m.handle: Engine(config.get("devices", {}).get(m.key, config), send)
+        self.engines = {m.handle: Engine(config.get("devices", {}).get(m.key, config), send, notice)
                         for m in devices}
         self.intercept = {key.split("+")[-1] for e in self.engines.values()
                           for profile in e.profiles.values() for key in profile}
+        self.transparent = {b for b in ("Left", "Right") if b in self.intercept and
+                            all(b in e.transparent or not any(
+                                k.split("+")[-1] == b for profile in e.profiles.values() for k in profile)
+                                for e in self.engines.values())}
         self.chords = {mode[6:] for engine in self.engines.values()
                        for profile in engine.profiles.values() for rules in profile.values()
                        for mode in rules if mode.startswith("Chord ")}
@@ -175,7 +189,7 @@ class Router:
         self.waiting.clear()
         self.early.clear()
         for e in self.engines.values():
-            e.cancel()
+            e.cancel(focus=not stop)
         if stop:
             for button, count in self.forwarded.items():
                 if count:

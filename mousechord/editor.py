@@ -11,10 +11,10 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
 from mousechord.engine import (BUTTONS, DEFAULT, MODES, MODS, SPEEDS, WHEEL,
-                    compile_rules, parse)
+                    compile_rules, extend_path, parse, unpack)
 from mousechord import winio
 from mousechord.devices import mouse_only
-from mousechord.bindings import title, matches, conflicts, merge, keywords
+from mousechord.bindings import title, matches, conflicts, merge, keywords, combo_plan
 from mousechord.interface import enable_dpi, scale_for, apply_style
 from mousechord import desktop, __version__
 from mousechord.device import DeviceMap, MINT, PANEL, pill
@@ -278,8 +278,11 @@ class Editor:
         self.table.pack(fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", self.selected)
         self.filter.trace_add("write", self.filter_rows)
-        self.title = label(right, "Edit binding", -21, bold=True)
-        self.title.pack(anchor="w", pady=(0, 10))
+        headline = box(right)
+        headline.pack(fill="x",pady=(0,6))
+        self.title = label(headline, "Edit binding", -20, bold=True)
+        self.title.pack(side="left")
+        button(headline,"+ Create combo",self.combos).pack(side="right")
         self.fields = {}
         self.rows = {}
         self.tabs = {}
@@ -294,6 +297,16 @@ class Editor:
         inputs.pack(fill="x")
         inputs.columnconfigure(0, weight=1)
         inputs.columnconfigure(1, weight=0)
+        self.action_tabs = {}
+        self.kind = "Preset"
+        action_bar = box(inputs,BG,padx=3,pady=3)
+        action_bar.grid(row=5,column=0,columnspan=2,sticky="ew",pady=(5,3))
+        for key, text in (("Preset","Preset"),("Custom","Custom action"),("Recording","Record macro")):
+            fn = self.recorder if key=="Recording" else lambda k=key:self.action_kind(k)
+            control = button(action_bar,text,fn)
+            control.configure(padx=4,pady=4)
+            control.pack(side="left",fill="x",expand=True)
+            self.action_tabs[key] = control
         for j,(name, options) in enumerate((("Button", BUTTONS+WHEEL), ("Shortcut", None),
                                             ("Trigger", MODES), ("Detail", ()), ("App", None),
                                             ("Preset", tuple(PRESETS)), ("Playback", tuple(SPEEDS)))):
@@ -302,8 +315,8 @@ class Editor:
             if name == "Detail":
                 row.grid(row=2, column=1, padx=(6,0), sticky="ew", pady=3)
             else:
-                row.grid(row=j, column=0, columnspan=2, sticky="ew", pady=3)
-            caption = label(row, name, -13, color=MUTED, anchor="w", width=5 if name == "Detail" else 10)
+                row.grid(row=j+int(j>=5), column=0, columnspan=2, sticky="ew", pady=3)
+            caption = label(row, {"Preset":"Action", "Playback":"Timing"}.get(name,name), -13, color=MUTED, anchor="w", width=5 if name == "Detail" else 10)
             caption.pack(side="left")
             var = tk.StringVar()
             if options is None:
@@ -321,11 +334,14 @@ class Editor:
         self.hint.pack(fill="x", pady=6)
         row = box(right)
         row.pack(fill="x", pady=(0, 8))
-        button(row, "Search presets", self.templates).pack(side="left")
-        button(row, "Record macro", self.recorder).pack(side="right")
+        self.step_title = label(row,"PRESET PREVIEW",-11,MUTED,True)
+        self.step_title.pack(side="left")
+        self.action_tool = button(row,"Search presets",self.templates)
+        self.action_tool.pack(side="right")
+        self.draw_button = button(row,"Draw path",self.draw_gesture)
+        self.draw_button.configure(padx=6)
         self.save_button = button(right, "Save & enable", self.save, True)
         self.save_button.pack(side="bottom", fill="x", pady=(10, 0))
-        label(right, "ACTION STEPS", -11, MUTED, True).pack(anchor="w", pady=(0, 5))
         self.steps = tk.Text(right, width=1, height=1, font=("Consolas", -14), bg="#f4f5fb",
                              fg=INK, relief="flat", padx=10, pady=8, undo=True, wrap="char")
         self.steps.pack(fill="both", expand=True)
@@ -368,7 +384,7 @@ class Editor:
             self.adapt()
 
     def draft(self):
-        return (tuple(self.val(k) for k in self.fields if k != "Preset"),
+        return (self.kind,tuple(self.val(k) for k in self.fields if k != "Preset"),
                 self.steps.get("1.0", "end-1c"))
 
     def may_leave(self):
@@ -457,19 +473,190 @@ class Editor:
         text += ("\nModifiers: ctrl, shift, alt, win. Join with +." if mixed else
                  "\nApp: * for all, or a name like chrome.exe." if not kb else
                  "\nRelease modifiers for shortcut playback.")
+        if mode=="Gesture" and not kb:
+            self.draw_button.pack(side="right",padx=5)
+            text = f"Hold {self.val('Button')}, move {self.config['step']} px per turn, then release.\nU up · D down · L left · R right"
+        else:
+            self.draw_button.pack_forget()
         self.tip = "One action per wheel event." if wheel else text
         self.preview_clash()
 
+    def action_kind(self, kind):
+        if kind == "Preset" and self.val("Preset") not in PRESETS:
+            self.templates()
+            return
+        self.kind = kind
+        for name, tab in self.action_tabs.items():
+            tab.configure(bg="white" if name == kind else BG, fg=TEAL if name == kind else MUTED)
+        for field, show in (("Preset", kind == "Preset"), ("Playback", kind != "Preset")):
+            if show:
+                self.rows[field].grid(pady=1 if self.compact else 3)
+            else:
+                self.rows[field].grid_remove()
+        editable = kind == "Custom"
+        self.steps.configure(state="normal" if editable else "disabled",
+                             bg="#f1f1fb" if editable else "#f6f7fb")
+        self.step_title.configure(text={"Custom":"CUSTOM STEPS", "Preset":"PRESET PREVIEW",
+                                        "Recording":"RECORDED MACRO"}[kind])
+        self.action_tool.configure(text="Add step…" if editable else "Search presets" if kind=="Preset" else "Edit steps",
+                                   command=self.add_step if editable else self.templates if kind=="Preset"
+                                   else lambda: self.action_kind("Custom"))
+        if editable:
+            self.steps.mark_set("insert", "end-1c")
+        self.preview_clash()
+
     def script(self, value):
-        speed = "Recorded"
-        if value.startswith("speed "):
-            first, _, value = value.partition("\n")
-            speed = first[6:]
+        kind, speed, value = unpack(value)
+        preset = next((k for k,v in PRESETS.items() if v == value), "Custom")
         self.set("Playback", speed)
+        self.steps.configure(state="normal")
         self.steps.delete("1.0", "end")
         self.steps.insert("1.0", value)
         self.steps.edit_reset()
-        self.set("Preset", next((k for k, v in PRESETS.items() if v == value), "Custom"))
+        self.steps.edit_modified(False)
+        self.set("Preset", preset)
+        self.action_kind(kind or ("Preset" if preset in PRESETS and speed == "Recorded" else "Custom"))
+
+    def add_step(self):
+        w = dialog(self.root, "Build a custom action")
+        label(w,"Add an action step",14,bold=True).pack(anchor="w")
+        choices = {"Preset": ("", "Volume up"), "Shortcut": ("keys ", "ctrl+shift+t"),
+                   "Type text": ("text ", "Hello"), "Wait (ms)": ("wait ", "250"),
+                   "Mouse click": ("click ", "Middle"), "Open app or URL": ("open ", "calc.exe"),
+                   "Brightness change": ("light ", "-10")}
+        step = ttk.Combobox(w, values=tuple(choices), state="readonly")
+        step.pack(fill="x",pady=8)
+        step.current(0)
+        value = ttk.Combobox(w, width=42)
+        value.pack(fill="x")
+        def change(event=None):
+            options = tuple(PRESETS) if step.get()=="Preset" else BUTTONS+WHEEL if step.get()=="Mouse click" else ()
+            value.configure(values=options, state="readonly" if options else "normal")
+            value.set(choices[step.get()][1])
+        step.bind("<<ComboboxSelected>>",change)
+        change()
+        def insert(replace):
+            script = (PRESETS[value.get()] if step.get()=="Preset" else
+                      choices[step.get()][0]+value.get().strip())
+            prefix = "" if replace else self.steps.get("1.0","end-1c").strip()
+            text = prefix+"\n"+script if prefix else script
+            try:
+                parse(text)
+            except ValueError as exc:
+                messagebox.showerror("Check the new step", str(exc), parent=w)
+                return
+            if replace:
+                self.steps.delete("1.0","end")
+            self.steps.insert("end-1c", ("\n" if prefix else "")+script)
+            self.steps.see("end")
+            w.destroy()
+        bar = box(w)
+        bar.pack(fill="x",pady=(14,0))
+        button(bar,"Replace steps",lambda: insert(True)).pack(side="left")
+        button(bar,"Append step",lambda: insert(False),True).pack(side="right")
+
+    def combos(self):
+        if not self.may_leave():
+            return
+        w = dialog(self.root,"Create a button combo")
+        label(w,"Hold one button, press another",15,bold=True).pack(anchor="w")
+        label(w,"Both actions are added together. Other buttons keep their assignments.",
+              color=MUTED).pack(anchor="w", pady=(3,12))
+        options = tuple(dict.fromkeys((*self.controls, "Left", "Forward", "Back")))
+        grid = box(w)
+        grid.pack(fill="x")
+        def pick(row, column, options, default, width):
+            field = ttk.Combobox(grid,values=options,width=width,state="readonly")
+            field.grid(row=row,column=column,padx=(0,8),pady=4,sticky="ew")
+            field.set(default)
+            return field
+        label(grid,"Hold",bold=True).grid(row=0,column=0,sticky="w")
+        leader = pick(0,1,[b for b in options if b not in WHEEL],"Left",14)
+        label(grid,"While held",color=MUTED).grid(row=1,column=1,sticky="w")
+        label(grid,"Run this preset",color=MUTED).grid(row=1,column=2,sticky="w")
+        pairs = []
+        for i,(b,preset) in enumerate((("Forward","Volume up"),("Back","Volume down")),2):
+            label(grid,"Press" if i==2 else "Or press",bold=True).grid(row=i,column=0,sticky="w",padx=(0,15))
+            pairs.append((pick(i,1,options if i==2 else ("None",*options),b,14),
+                          pick(i,2,tuple(PRESETS),preset,27)))
+        label(grid,"In app",bold=True).grid(row=4,column=0,sticky="w")
+        app = ttk.Entry(grid,width=14)
+        app.grid(row=4,column=1,sticky="ew",padx=(0,8),pady=5)
+        app.insert(0,"*")
+        label(grid,"* for all, or e.g. chrome.exe",color=MUTED).grid(row=4,column=2,sticky="w")
+        note = label(w,"",color=MUTED,wraplength=480,justify="left",height=3)
+        note.pack(anchor="w",pady=(6,10))
+        def explain(event=None):
+            primary = leader.get() in ("Left","Right")
+            note.configure(text=("A primary button used only for combos still clicks and drags normally. "
+                                 "Hold it over an empty area to avoid clicking something." if primary else
+                                 "Hold the first button and tap a second button. Release the first button when done."))
+        explain()
+        leader.bind("<<ComboboxSelected>>",explain)
+        def apply():
+            actions = [(b.get(),PRESETS[a.get()]) for b,a in pairs if b.get()!="None"]
+            try:
+                data, index, replaced = combo_plan(self.config, leader.get(), actions, app.get().strip())
+                if replaced:
+                    details = "\n".join(f"{r[1]} · {r[2]} → {title(r[3])}" for r in replaced)
+                    if not messagebox.askyesno("Replace existing assignments?",
+                            "These assignments would be replaced.\n\n"+details,parent=w,default="no"):
+                        return
+                self.commit(data,index)
+                w.destroy()
+            except (ValueError,OSError) as exc:
+                messagebox.showerror("Check this combo",str(exc),parent=w)
+        bar = box(w)
+        bar.pack(fill="x")
+        button(bar,"Cancel",w.destroy).pack(side="left")
+        button(bar,"Save combos & enable",apply,True).pack(side="right")
+        w.bind("<Escape>",lambda e:w.destroy())
+
+    def draw_gesture(self):
+        w = dialog(self.root, "Draw a gesture")
+        label(w,"Draw a path with the left button",14,bold=True).pack(anchor="w")
+        step = self.config["step"]
+        label(w,f"Move at least {step} pixels per turn. Release to preview.",color=MUTED).pack(anchor="w")
+        pad = tk.Canvas(w,width=465,height=260,bg=PANEL,highlightthickness=0,cursor="crosshair")
+        pad.pack(pady=10)
+        status = label(w,"Try moving up, then right.",bold=True)
+        status.pack(anchor="w")
+        path = ""
+        def begin(e):
+            nonlocal path
+            pad.delete("all")
+            path = ""
+            pad.anchor_point = pad.last = (e.x,e.y)
+            status.configure(text="Move to begin…")
+            use.configure(state="disabled")
+        def move(e):
+            nonlocal path
+            if not hasattr(pad,"last"):
+                return
+            pad.create_line(*pad.last,e.x,e.y,width=4,capstyle="round",fill=MINT)
+            pad.last = e.x,e.y
+            x,y = pad.anchor_point
+            new = extend_path(path,e.x-x,e.y-y,step)
+            if new is not None:
+                path = new
+                pad.anchor_point = pad.last
+                status.configure(text=f"Gesture   {path}" if len(path)<=12 else "Too many turns. Try a shorter path.")
+        def finish(e):
+            move(e)
+            if 0<len(path)<=12:
+                use.configure(state="normal")
+            elif not path:
+                status.configure(text="Too short. Draw a longer path or lower Timing → Gesture step.")
+        def accept():
+            self.set("Detail",path)
+            self.adapt()
+            w.destroy()
+        use = button(w,"Use this path",accept,True)
+        use.configure(state="disabled")
+        use.pack(pady=(10,0))
+        pad.bind("<ButtonPress-1>",begin)
+        pad.bind("<B1-Motion>",move)
+        pad.bind("<ButtonRelease-1>",finish)
 
     def refresh(self):
         self.filter.set("")
@@ -611,7 +798,7 @@ class Editor:
                 self.device.itemconfigure("text"+name, fill=MINT, text="B"+name[6:]+" •")
                 if self.val("Button") == name:
                     self.preview_clash()
-        if name not in ("Left","Right") and self.root.state() == "normal":
+        if not self.active and name not in ("Left","Right") and self.root.state() == "normal":
             self.message.set(f"{self.connected[key].name[:25]} · {key[:5]}   /   {name}")
 
     def filter_rows(self, *args):
@@ -644,8 +831,10 @@ class Editor:
         elif mode == "Gesture":
             mode += " " + self.val("Detail").upper().replace(" ", "")
         script = self.steps.get("1.0", "end").strip()
-        if self.val("Playback") != "Recorded":
+        if self.kind != "Preset" and self.val("Playback") != "Recorded":
             script = "speed " + self.val("Playback") + "\n" + script
+        if self.kind != "Preset":
+            script = "source " + self.kind + "\n" + script
         return [self.val("App").lower() or "*", btn, mode, script]
 
     def preview_clash(self, *args):
@@ -745,9 +934,10 @@ class Editor:
             data = copy.deepcopy(self.config)
             data["rules"], i = merge(data["rules"], row, self.index, replace=bool(hits))
             validate(data)
-            if btn.split("+")[-1] in ("Left", "Right") and not messagebox.askokcancel(
+            if (btn.split("+")[-1] in ("Left", "Right") and not row[2].startswith("Chord ")
+                    and not messagebox.askokcancel(
                     "Primary button", "This intercepts native clicks and dragging. "
-                    "Ctrl+Alt+F8 pauses MouseChord. Continue?"):
+                    "Ctrl+Alt+F8 pauses MouseChord. Continue?")):
                 return
             self.commit(data, i)
         except Exception as exc:
@@ -889,8 +1079,13 @@ class Editor:
         search.icursor("end")
 
     def recorder(self):
+        resume = self.active
         self.request(None)
-        record(self.root, self.script)
+        window = record(self.root, lambda value: self.script("source Recording\n"+value))
+        def restore(e):
+            if e.widget == window and resume and not self.closed:
+                self.apply()
+        window.bind("<Destroy>", restore, add="+")
 
     def timing(self):
         if not self.may_leave():
