@@ -141,7 +141,7 @@ def keyboard_rules(config):
             if app != "*" or mode != "Tap":
                 raise ValueError("Keyboard triggers are global and use Tap.")
             if pair in result:
-                raise ValueError("Duplicate keyboard shortcut")
+                raise ValueError(f"{button[4:]} already has a global action. Choose another shortcut.")
             result[pair] = parse(script)
     # Avoid sending output back into a registered trigger.
     for _, _, _, script in config["rules"]:
@@ -164,6 +164,11 @@ def keyboard_rules(config):
     return result
 
 
+def is_button(value):
+    return value in BUTTONS or bool(re.fullmatch(r"Button[1-9][0-9]{0,4}", value)
+                                    and 6 <= int(value[6:]) <= 65535)
+
+
 def compile_rules(config):
     keyboard_rules(config)
     for key, lo, hi in (("gap", 100, 900), ("hold", 150, 3000),
@@ -181,16 +186,17 @@ def compile_rules(config):
         if (any(key not in MODS for key in parts[:-1]) or
                 parts[:-1] != [key for key in MODS if key in parts[:-1]]):
             raise ValueError("Invalid modifiers")
-        if base not in BUTTONS + WHEEL:
+        if not is_button(base) and base not in WHEEL:
             raise ValueError("Unknown button")
         if base in WHEEL and mode != "Tap":
             raise ValueError("For wheel inputs choose Tap or use a button + wheel chord.")
         if mode != "Instant" and mode not in MODES[:5] and not re.fullmatch("Gesture [UDLR]{1,12}", mode):
-            if mode not in ["Chord " + x for x in BUTTONS + WHEEL if x != base]:
+            second = mode.removeprefix("Chord ")
+            if not mode.startswith("Chord ") or second == base or not (is_button(second) or second in WHEEL):
                 raise ValueError("Choose a second button or enter a path like URD.")
         rules = profiles.setdefault(app.lower(), {}).setdefault(button, {})
         if mode in rules:
-            raise ValueError("Duplicate binding")
+            raise ValueError(f"{button} · {mode} is already assigned for {app}. Edit its existing row or choose another trigger.")
         rules[mode] = parse(script)
         if "Instant" in rules and len(rules) != 1:
             raise ValueError("Instant fires on press. Remove other triggers for this button first.")
@@ -246,7 +252,8 @@ class Engine:
                     count -= n
                     break
             else:
-                self.send([("click", b)])
+                if b in BUTTONS:
+                    self.send([("click", b)])
                 count -= 1
 
     def move(self, x, y):

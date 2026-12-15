@@ -1,0 +1,168 @@
+"""Hardware descriptions and per-mouse routing independent of the Windows API."""
+from collections import deque
+from dataclasses import dataclass
+from hashlib import sha256
+import re
+
+from mousechord.engine import BUTTONS, WHEEL, Engine
+
+# The HID Button usage page assigns ordinal numbers, not shell positions.
+STANDARD = ("Left", "Right", "Middle", "Back", "Forward")
+
+
+def control(number):
+    return STANDARD[number-1] if 1 <= number <= len(STANDARD) else f"Button{number}"
+
+
+def identity(path):
+    return sha256(path.casefold().encode("utf-8")).hexdigest()[:24]
+
+
+@dataclass(frozen=True)
+class Mouse:
+    handle: int
+    key: str
+    name: str
+    buttons: tuple
+    wheel: bool
+    tilt: bool
+
+    @property
+    def controls(self):
+        return self.buttons + (WHEEL[:2] if self.wheel else ()) + (WHEEL[2:] if self.tilt else ())
+
+    @property
+    def caption(self):
+        return f"{self.name[:28]} · {self.key[:5]} · {len(self.buttons)} buttons"
+
+
+def describe(handle, path, count, tilt, product="", usages=(), wheel=None):
+    vid = re.search(r"VID_([0-9A-F]{4}).*?PID_([0-9A-F]{4})", path, re.I)
+    name = product.strip() or ("USB/HID " + ":".join(vid.groups()) if vid else "Windows mouse")
+    numbers = sorted(set(n for n in usages if 0 < n <= 65535))
+    if not numbers:
+        numbers = range(1, min(65535, max(0, count))+1)
+    return Mouse(handle, identity(path), name, tuple(map(control, numbers)),
+                 bool(wheel if wheel is not None else count >= 3), bool(tilt))
+
+
+def mouse_only(config):
+    return {**{k: config[k] for k in ("gap", "step", "hold", "rate")},
+            "rules": [row[:] for row in config["rules"] if not row[1].startswith("Key ")]}
+
+
+def raw_edges(flags, delta, bits, previous):
+    for i, name in enumerate(STANDARD):
+        if flags & (1 << (2*i)):
+            yield name, True
+        if flags & (2 << (2*i)):
+            yield name, False
+    if delta and flags & 0x400:
+        yield ("WheelUp" if delta > 0 else "WheelDown"), True
+    if delta and flags & 0x800:
+        yield ("WheelRight" if delta > 0 else "WheelLeft"), True
+    # Some drivers also expose a raw button bitmap. Never alias the standard flags.
+    changed = (bits ^ previous) & 0xffffffe0
+    while changed:
+        bit = changed & -changed
+        yield control(bit.bit_length()), bool(bits & bit)
+        changed ^= bit
+
+
+class Router:
+    """Only suppress candidate inputs. Match source-tagged packets on the pump thread.
+
+    Native edges of a mouse with no matching rule are forwarded immediately.
+    Never infer identity from the last device that moved.
+    """
+    def __init__(self, config, devices, send, native):
+        self.native = native
+        self.engines = {m.handle: Engine(config.get("devices", {}).get(m.key, config), send)
+                        for m in devices}
+        self.intercept = {key.split("+")[-1] for e in self.engines.values()
+                          for profile in e.profiles.values() for key in profile}
+        self.apps = any(e.profiles.keys() - {"*"} for e in self.engines.values())
+        self.waiting = deque()
+        self.early = deque()
+        self.blocked = {}
+        self.forwarded = {}
+        self.position = {}
+        self.missed = False
+
+    def hook(self, button, pressed, t, x, y, app, mods, allow=True, delta=0):
+        if pressed:
+            if not allow or (button not in self.intercept and not any(
+                    "Chord " + button in p.rules for e in self.engines.values()
+                    for p in e.down.values())):
+                return False
+            if button not in WHEEL:
+                self.blocked[button] = self.blocked.get(button, 0)+1
+        elif self.blocked.get(button):
+            self.blocked[button] -= 1
+        else:
+            return False
+        self.waiting.append((button, pressed, t, x, y, app, mods, delta))
+        self.match(t)
+        return True
+
+    def raw(self, handle, button, pressed, t):
+        if handle not in self.engines:
+            return
+        self.early.append((button, pressed, t, handle))
+        self.match(t)
+
+    def match(self, t):
+        while self.early and t-self.early[0][2] > 35:
+            self.early.popleft()
+        while self.waiting:
+            entry = self.waiting[0]
+            b, down, when, x, y, app, mods, delta = entry
+            pair = next((p for p in self.early if p[:2] == (b, down)
+                         and -15 <= p[2]-when <= 75), None)
+            if pair is None and t-when < 80:
+                break
+            self.waiting.popleft()
+            if pair is not None:
+                self.early.remove(pair)
+                handle = pair[3]
+                pos = self.position.get(handle, (0, 0))
+                if self.engines[handle].event(b, down, when, *pos, app, mods):
+                    continue
+            else:
+                self.missed = True
+            if b not in WHEEL:
+                n = self.forwarded.get(b, 0)
+                if not down and not n:
+                    continue
+                self.forwarded[b] = n + (1 if down else -1)
+                if (down and n) or (not down and n > 1):
+                    continue
+            self.native(b, down, delta)
+
+    def motion(self, handle, dx, dy, absolute=False):
+        engine = self.engines.get(handle)
+        if engine and engine.down:
+            x, y = self.position.get(handle, (0, 0))
+            pos = (dx, dy) if absolute else (x+dx, y+dy)
+            self.position[handle] = pos
+            engine.move(*pos)
+
+    def tick(self, now):
+        self.match(now)
+        for engine in self.engines.values():
+            engine.tick(now)
+
+    def busy(self):
+        return bool(self.waiting or any(e.down or e.pending for e in self.engines.values()))
+
+    def cancel(self, stop=False):
+        self.waiting.clear()
+        self.early.clear()
+        for e in self.engines.values():
+            e.cancel()
+        if stop:
+            for button, count in self.forwarded.items():
+                if count:
+                    self.native(button, False, 0)
+            self.forwarded.clear()
+            self.blocked.clear()

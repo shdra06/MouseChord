@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import sys
 import tempfile
 import tkinter as tk
@@ -12,6 +13,9 @@ from tkinter import ttk, messagebox, filedialog
 from mousechord.engine import (BUTTONS, DEFAULT, MODES, MODS, SPEEDS, WHEEL,
                     compile_rules, parse)
 from mousechord import winio
+from mousechord.devices import mouse_only
+from mousechord.bindings import title, matches, conflicts, merge, keywords
+from mousechord.interface import enable_dpi, scale_for, apply_style
 from mousechord import desktop, __version__
 from mousechord.device import DeviceMap, MINT, PANEL, pill
 from mousechord.recorder import record
@@ -45,6 +49,19 @@ def validate(config):
         if not isinstance(row, list) or len(row) != 4 or not all(isinstance(v, str) for v in row):
             raise ValueError("Invalid binding")
     compile_rules(config)
+    profiles = config.get("devices", {})
+    if not isinstance(profiles, dict):
+        raise ValueError("Expected a list of mouse profiles keyed by device ID.")
+    global_keys = [r for r in config["rules"] if r[1].startswith("Key ")]
+    for key, child in profiles.items():
+        if (not re.fullmatch("[a-f0-9]{24}", key) or not isinstance(child, dict)
+                or "devices" in child):
+            raise ValueError("Invalid mouse profile or device ID.")
+        validate(child)
+        if any(r[1].startswith("Key ") for r in child["rules"]):
+            raise ValueError("Keyboard shortcuts belong in All mice.")
+        if global_keys:
+            compile_rules(dict(child, rules=child["rules"] + global_keys))
     return config
 
 
@@ -111,10 +128,11 @@ class Editor:
         root.title(f"MouseChord  •  {__version__}")
         root.configure(bg=BG)
         root.option_add("*Font", "{Segoe UI} -13")
-        width = min(1170, max(960, root.winfo_screenwidth()-48))
-        height = min(810, max(632, root.winfo_screenheight()-90))
+        self.scale = z = scale_for(root)
+        width = min(round(1170*z), max(round(960*z), root.winfo_screenwidth()-48))
+        height = min(round(810*z), max(round(632*z), root.winfo_screenheight()-90))
         root.geometry(f"{width}x{height}")
-        root.minsize(960, 632)
+        root.minsize(round(960*z), round(632*z))
         root.protocol("WM_DELETE_WINDOW", self.hide)
         error = None
         if not check and CONFIG.exists():
@@ -122,8 +140,15 @@ class Editor:
                 self.config = read_config(CONFIG)
             except Exception as exc:
                 error = f"Could not load bindings. Defaults are paused. {exc}"
+        self.profiles = self.config.pop("devices", {})
+        self.shared = self.config
+        self.scope = ""
+        self.connected, self.seen = {}, {}
+        self.controls = BUTTONS + WHEEL
         self.header()
         self.body()
+        apply_style(self)
+        self.device_list([])
         self.refresh()
         self.load(0 if self.config["rules"] else None)
         if not check:
@@ -216,20 +241,30 @@ class Editor:
         hero.grid(row=0, column=0, sticky="nsew")
         row = box(hero, PANEL, padx=18, pady=10)
         row.pack(fill="x")
-        label(row, "Button map", -17, "white", True).pack(side="left")
-        label(row, "●  Assigned", -12, MINT).pack(side="right")
-        label(row, "Click a button to edit", -12, "#c0c5e0").pack(side="right", padx=16)
+        self.devices = ttk.Combobox(row, state="readonly", width=18)
+        self.devices.pack(side="left", fill="x", expand=True, padx=(0,8))
+        self.devices.bind("<<ComboboxSelected>>", lambda e: self.switch_scope(self.keys[self.devices.current()]))
+        button(row, "Identify", self.identify).pack(side="left")
+        self.reset_button = button(row, "Use shared", self.inherit)
+        self.reset_button.pack(side="left", padx=(6,0))
         self.device = DeviceMap(hero, self.choose_button)
         self.device.pack(fill="both", expand=True)
         listing = box(left, padx=12, pady=10)
         listing.grid(row=1, column=0, sticky="nsew", pady=(14, 0))
         row = box(listing)
         row.pack(fill="x", pady=(0, 9))
-        self.count = label(row, "Bindings", -17, bold=True)
+        self.count = label(row, "Bindings", -14, bold=True)
         self.count.pack(side="left")
         button(row, "+ New", self.new, True).pack(side="right")
-        button(row, "Duplicate", self.duplicate).pack(side="right", padx=5)
+        button(row, "Copy", self.duplicate).pack(side="right", padx=5)
         button(row, "Delete", self.delete, flat=True).pack(side="right")
+        self.filter = tk.StringVar()
+        label(row, "Find", -13, MUTED).pack(side="left", padx=(9,4))
+        search = ttk.Entry(row, width=7, textvariable=self.filter)
+        search.pack(side="left", fill="x", expand=True, padx=(0,4))
+        search.bind("<Escape>", lambda e: self.filter.set(""))
+        self.root.bind("<Control-f>", lambda e: search.focus_set())
+        self.root.bind("<Control-k>", lambda e: self.templates() if not self.root.grab_current() else None)
         grid = box(listing)
         grid.pack(fill="both", expand=True)
         self.table = ttk.Treeview(grid, columns=("Input", "Trigger", "Action", "App"),
@@ -242,6 +277,7 @@ class Editor:
         self.table.configure(yscrollcommand=scroll.set)
         self.table.pack(fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", self.selected)
+        self.filter.trace_add("write", self.filter_rows)
         self.title = label(right, "Edit binding", -21, bold=True)
         self.title.pack(anchor="w", pady=(0, 10))
         self.fields = {}
@@ -280,25 +316,29 @@ class Editor:
                 widget.bind("<<ComboboxSelected>>", self.adapt)
             if name == "Preset":
                 widget.bind("<<ComboboxSelected>>", lambda e: self.script(PRESETS[self.val("Preset")]))
+                widget.bind("<KeyPress>", self.type_preset)
         self.hint = label(right, "", -12, color=MUTED, anchor="w", justify="left", wraplength=356)
         self.hint.pack(fill="x", pady=6)
         row = box(right)
         row.pack(fill="x", pady=(0, 8))
-        button(row, "Browse templates", self.templates).pack(side="left")
+        button(row, "Search presets", self.templates).pack(side="left")
         button(row, "Record macro", self.recorder).pack(side="right")
-        button(right, "Save & enable", self.save, True).pack(side="bottom", fill="x", pady=(10, 0))
+        self.save_button = button(right, "Save & enable", self.save, True)
+        self.save_button.pack(side="bottom", fill="x", pady=(10, 0))
         label(right, "ACTION STEPS", -11, MUTED, True).pack(anchor="w", pady=(0, 5))
         self.steps = tk.Text(right, width=1, height=1, font=("Consolas", -14), bg="#f4f5fb",
                              fg=INK, relief="flat", padx=10, pady=8, undo=True, wrap="char")
         self.steps.pack(fill="both", expand=True)
         self.steps.bind("<<Modified>>", self.edited)
+        for var, _, _ in self.fields.values():
+            var.trace_add("write", self.preview_clash)
         self.compact = None
         self.root.bind("<Configure>", self.resize)
 
     def resize(self, event):
         if event.widget != self.root:
             return
-        compact = event.height < 710
+        compact = event.height < 710*self.scale
         if compact != self.compact:
             self.compact = compact
             for component in ("TCombobox", "TEntry"):
@@ -311,6 +351,7 @@ class Editor:
             if hasattr(self, "tip"):
                 self.hint.configure(height=1 if compact else 2,
                                     text=self.tip.splitlines()[0] if compact else self.tip)
+            self.preview_clash()
             self.steps.configure(pady=3 if compact else 8)
             self.steps.master.configure(pady=7 if compact else 16)
 
@@ -349,7 +390,7 @@ class Editor:
         else:
             self.load(None)
             self.set("Button", name)
-            self.script("click " + name)
+            self.script("switch" if name.startswith("Button") else "click " + name)
             self.adapt()
             self.original = self.draft()
 
@@ -406,16 +447,18 @@ class Editor:
         self.fields["Shortcut"][2].configure(text="Modifiers" if mixed else "Shortcut")
         self.fields["Detail"][2].configure(text={"Chord": "Then", "Gesture": "Path"}.get(mode, "Detail"))
         detail = self.fields["Detail"][1]
-        detail.configure(values=BUTTONS+WHEEL if mode == "Chord" else ("U", "D", "L", "R", "UR", "DL"),
+        detail.configure(values=self.controls if mode == "Chord" else ("U", "D", "L", "R", "UR", "DL"),
                          state="readonly" if mode == "Chord" else "normal" if mode == "Gesture" else "disabled")
         if event and event.widget == self.fields["Trigger"][1]:
-            self.set("Detail", {"Chord": "WheelUp", "Gesture": "U"}.get(mode, ""))
+            second = next((n for n in ("WheelUp", *self.controls)
+                           if n in self.controls and n != self.val("Button")), "")
+            self.set("Detail", {"Chord": second, "Gesture": "U"}.get(mode, ""))
         text = ("Global shortcut, e.g. ctrl+shift+j." if kb else HINTS[mode])
         text += ("\nModifiers: ctrl, shift, alt, win. Join with +." if mixed else
                  "\nApp: * for all, or a name like chrome.exe." if not kb else
                  "\nRelease modifiers for shortcut playback.")
         self.tip = "One action per wheel event." if wheel else text
-        self.hint.configure(text=self.tip.splitlines()[0] if self.compact else self.tip)
+        self.preview_clash()
 
     def script(self, value):
         speed = "Recorded"
@@ -429,12 +472,12 @@ class Editor:
         self.set("Preset", next((k for k, v in PRESETS.items() if v == value), "Custom"))
 
     def refresh(self):
-        self.count.configure(text=f"Bindings  ·  {len(self.config['rules'])}")
-        self.table.delete(*self.table.get_children())
+        self.filter.set("")
+        self.table.delete(*getattr(self, "row_ids", ()))
+        self.row_ids = tuple(str(i) for i in range(len(self.config["rules"])))
+        self.count.configure(text=f"Bindings · {len(self.row_ids)}")
         for i, (app, btn, mode, value) in enumerate(self.config["rules"]):
-            name = next((k for k, v in PRESETS.items() if v == value), None)
-            if not name:
-                name = value.splitlines()[0] if "\n" not in value else f"Macro • {len(value.splitlines())} steps"
+            name = title(value)
             self.table.insert("", "end", iid=str(i), values=(btn.removeprefix("Key "), mode,
                               name, "All" if app == "*" else app))
 
@@ -449,11 +492,14 @@ class Editor:
                 self.table.selection_set(str(self.index))
 
     def load(self, i):
+        if i is not None and str(i) not in self.table.get_children():
+            self.filter.set("")
         self.index = i
         self.title.configure(text="New binding" if i is None else "Edit binding")
         if i is None:
             self.table.selection_remove(*self.table.selection())
-            app, btn, mode, value = "*", "Middle", "Tap", "switch"
+            btn = "Middle" if "Middle" in self.controls else self.controls[0]
+            app, mode, value = "*", "Tap", "switch"
         else:
             self.table.selection_set(str(i))
             self.table.see(str(i))
@@ -478,34 +524,196 @@ class Editor:
             self.table.selection_remove(*self.table.selection())
             self.title.configure(text="New binding")
 
+            self.preview_clash()
+
+    def device_list(self, devices):
+        self.connected = {m.key: m for m in devices}
+        self.keys = ["", *self.connected]
+        names = [f"All mice  ·  {len(self.connected)} connected"]
+        names.extend(m.caption for m in self.connected.values())
+        if self.scope and self.scope not in self.connected:
+            self.keys.append(self.scope)
+            names.append("Disconnected · "+self.scope[:5])
+        self.devices.configure(values=names)
+        self.devices.current(self.keys.index(self.scope))
+        self.map_controls()
+
+    def map_controls(self):
+        selected = self.connected.get(self.scope)
+        if selected:
+            available = selected.controls
+        else:
+            available = tuple(dict.fromkeys(b for m in self.connected.values() for b in m.controls))
+        self.controls = available or BUTTONS + WHEEL
+        self.fields["Button"][1].configure(values=self.controls)
+        self.device.configure_mouse(self.controls, self.seen.get(self.scope, ()))
+        self.tabs["Keyboard"].configure(state="disabled" if self.scope else "normal")
+        self.reset_button.configure(state="normal" if self.scope in self.profiles else "disabled")
+
+    def switch_scope(self, key):
+        if key == self.scope:
+            return
+        if not self.may_leave():
+            self.devices.current(self.keys.index(self.scope))
+            return
+        self.scope = key
+        self.devices.current(self.keys.index(key))
+        self.config = self.profiles.get(key, mouse_only(self.shared)) if key else self.shared
+        self.map_controls()
+        self.filter.set("")
+        self.refresh()
+        first = next((i for i,row in enumerate(self.config["rules"])
+                      if row[1].split("+")[-1] in self.controls), None)
+        self.load(first)
+        self.message.set("Editing shared bindings." if not key else
+                         "Custom profile for this mouse." if key in self.profiles else
+                         "Using shared bindings. Save to create a separate profile for this mouse.")
+
+    def inherit(self):
+        if self.scope in self.profiles and messagebox.askyesno(
+                "Use shared bindings?", "Remove this mouse’s custom profile and use shared bindings?"):
+            try:
+                profiles = {k:v for k,v in self.profiles.items() if k != self.scope}
+                write_config(CONFIG, dict(self.shared, devices=profiles))
+                self.profiles = profiles
+                self.config = mouse_only(self.shared)
+                self.map_controls()
+                self.filter.set("")
+                self.refresh()
+                self.load(None)
+                self.apply()
+            except (ValueError, OSError) as exc:
+                messagebox.showerror("Could not update profile", str(exc))
+
+    def identify(self):
+        if self.service and self.service.listener:
+            self.service.identify()
+            self.message.set("Move the mouse you want to edit within six seconds.")
+        else:
+            self.message.set("Device identification is unavailable. Shared mappings still work.")
+
+    def observed(self, key, name):
+        if key not in self.connected:
+            return
+        self.seen.setdefault(key, set()).add(name)
+        self.seen.setdefault("", set()).add(name)
+        if self.scope in ("",key) and name in self.device.points:
+            self.device.seen.add(name)
+            if name.startswith("Button"):
+                self.device.itemconfigure("text"+name, fill=MINT, text="B"+name[6:]+" •")
+        if name not in ("Left","Right") and self.root.state() == "normal":
+            self.message.set(f"{self.connected[key].name[:25]} · {key[:5]}   /   {name}")
+
+    def filter_rows(self, *args):
+        term = self.filter.get()
+        shown = 0
+        for i, row in enumerate(self.config["rules"]):
+            iid = str(i)
+            if not self.table.exists(iid):
+                continue
+            if matches(term, *row, title(row[-1]), keywords(row[-1])):
+                self.table.move(iid, "", "end")
+                shown += 1
+            else:
+                self.table.detach(iid)
+        self.count.configure(text=f"Bindings · {shown}")
+
+    def proposal(self):
+        source, btn = self.val("Source"), self.val("Button")
+        hotkey = self.val("Shortcut").lower().replace(" ", "")
+        if source == "Keyboard":
+            btn = "Key " + hotkey
+        elif source == "Mixed":
+            parts = hotkey.split("+")
+            if not all(p in MODS for p in parts) or len(set(parts)) != len(parts):
+                raise ValueError("Use modifiers such as ctrl+shift")
+            btn = "+".join([m for m in MODS if m in parts]+[btn])
+        mode = self.val("Trigger")
+        if mode == "Chord":
+            mode += " " + self.val("Detail")
+        elif mode == "Gesture":
+            mode += " " + self.val("Detail").upper().replace(" ", "")
+        script = self.steps.get("1.0", "end").strip()
+        if self.val("Playback") != "Recorded":
+            script = "speed " + self.val("Playback") + "\n" + script
+        return [self.val("App").lower() or "*", btn, mode, script]
+
+    def preview_clash(self, *args):
+        if not hasattr(self, "steps") or not hasattr(self, "tip"):
+            return
+        try:
+            hits = conflicts(self.config["rules"], self.proposal(), self.index)
+        except ValueError:
+            hits = []
+        if hits:
+            old = self.config["rules"][hits[0]]
+            extra = f" + {len(hits)-1} more" if len(hits)>1 else ""
+            self.hint.configure(fg="#98430b", text=f"Already assigned · {title(old[3])[:30]}{extra}")
+            self.save_button.configure(text="Review conflict…")
+        else:
+            self.hint.configure(fg=MUTED,text=self.tip.splitlines()[0] if self.compact else self.tip)
+            self.save_button.configure(text="Save & enable")
+
+    def resolve(self, hits, row):
+        w = dialog(self.root, "Review conflicting shortcuts")
+        label(w,"This trigger is already in use",15,bold=True).pack(anchor="w")
+        label(w,"Current assignments",color=MUTED,bold=True).pack(anchor="w", pady=(12,4))
+        entries = tk.Listbox(w, height=min(len(hits),6), width=78, exportselection=False,
+                             relief="flat", bg=BG, fg=INK, selectbackground=TEAL)
+        entries.pack(fill="x")
+        def summary(r):
+            app, key, mode, script = r
+            return f"{key}  ·  {mode}  ·  {'All apps' if app=='*' else app}    →    {title(script)}"
+        for i in hits:
+            entries.insert("end", summary(self.config["rules"][i]))
+        entries.selection_set(0)
+        label(w,"New assignment",color=MUTED,bold=True).pack(anchor="w", pady=(12,4))
+        label(w,summary(row),bold=True,wraplength=575,justify="left").pack(anchor="w")
+        def describe(event=None):
+            pos = entries.curselection() or (0,)
+            existing = self.config["rules"][hits[pos[0]]]
+            details.configure(state="normal")
+            details.delete("1.0","end")
+            details.insert("1.0",existing[-1]+"\n\nProposed steps\n"+row[-1])
+            details.configure(state="disabled")
+        details = tk.Text(w,height=6, width=64, bg=BG, relief="flat", wrap="word", padx=10,pady=8)
+        details.pack(fill="x",pady=8)
+        entries.bind("<<ListboxSelect>>",describe)
+        describe()
+        reason = ("Instant uses the entire button. It cannot share other triggers." if
+                  any(r[2]=="Instant" for r in [row]+[self.config["rules"][i] for i in hits]) else
+                  "Hold and Repeat share a timer." if self.config["rules"][hits[0]][2]!=row[2] else
+                  "Only one action can use this trigger in the same app.")
+        label(w,reason, color=MUTED).pack(anchor="w")
+        if self.index is not None:
+            label(w, "Replacing keeps the original row you started from.",color=MUTED).pack(anchor="w")
+        answer = []
+        entries_index = [0]
+        def done(value):
+            entries_index[0] = (entries.curselection() or (0,))[0]
+            answer.append(value)
+            w.destroy()
+        bar = box(w)
+        bar.pack(fill="x",pady=(14,0))
+        button(bar,"Keep editing",w.destroy).pack(side="left")
+        button(bar,"View existing",lambda:done("view")).pack(side="left",padx=6)
+        button(bar,f"Replace {len(hits)} & enable",lambda:done("replace"),True).pack(side="right")
+        w.bind("<Escape>",lambda e:w.destroy())
+        self.root.wait_window(w)
+        if answer == ["view"] and self.may_leave():
+            self.load(hits[entries_index[0]])
+        return answer == ["replace"]
+
     def save(self):
         try:
-            source, btn = self.val("Source"), self.val("Button")
-            shortcut = self.val("Shortcut").lower()
-            if source == "Keyboard":
-                btn = "Key " + shortcut
-            elif source == "Mixed":
-                parts = shortcut.split("+")
-                if not all(p in MODS for p in parts) or len(set(parts)) != len(parts):
-                    raise ValueError("Use modifiers such as ctrl+shift")
-                btn = "+".join([m for m in MODS if m in parts]+[btn])
-            mode = self.val("Trigger")
-            if mode == "Chord":
-                mode += " " + self.val("Detail")
-            elif mode == "Gesture":
-                mode += " " + self.val("Detail").upper().replace(" ", "")
-            script = self.steps.get("1.0", "end").strip()
-            if self.val("Playback") != "Recorded":
-                script = "speed " + self.val("Playback") + "\n" + script
-            parse(script)
-            row = [self.val("App").lower() or "*", btn, mode, script]
+            row = self.proposal()
+            parse(row[-1])
+            btn = row[1]
+            hits = conflicts(self.config["rules"], row, self.index)
+            if hits and not self.resolve(hits, row):
+                return
             data = copy.deepcopy(self.config)
-            i = self.index
-            if i is None:
-                i = len(data["rules"])
-                data["rules"].append(row)
-            else:
-                data["rules"][i] = row
+            data["rules"], i = merge(data["rules"], row, self.index, replace=bool(hits))
             validate(data)
             if btn.split("+")[-1] in ("Left", "Right") and not messagebox.askokcancel(
                     "Primary button", "This intercepts native clicks and dragging. "
@@ -516,8 +724,17 @@ class Editor:
             messagebox.showerror("Check this binding", str(exc))
 
     def commit(self, data, i=None):
-        write_config(CONFIG, data)
-        self.config = data
+        if self.scope:
+            if "devices" in data or any(r[1].startswith("Key ") for r in data["rules"]):
+                raise ValueError("Choose All mice to import keyboard shortcuts or multiple profiles.")
+            shared, profiles = self.shared, {**self.profiles, self.scope: data}
+        else:
+            shared = {k:v for k,v in data.items() if k != "devices"}
+            profiles = data.get("devices", self.profiles)
+        write_config(CONFIG, dict(shared, devices=profiles))
+        self.shared, self.profiles = shared, profiles
+        self.config = self.profiles.get(self.scope, self.shared)
+        self.map_controls()
         self.refresh()
         self.load(i)
         self.apply()
@@ -528,13 +745,14 @@ class Editor:
             del data["rules"][self.index]
             try:
                 self.commit(data)
-            except OSError as exc:
+            except (ValueError, OSError) as exc:
                 messagebox.showerror("Could not remove binding", str(exc))
 
     def layouts(self):
         w = dialog(self.root, "Choose a starter layout")
         label(w, "Starter layouts", 15, bold=True).pack(anchor="w")
-        label(w, "These replace all saved bindings and timings. Export first to keep a copy.",
+        label(w, "Replaces this mouse’s bindings and timing. Keyboard shortcuts stay global." if self.scope else
+              "Replaces shared bindings and timing. Custom mice keep their profiles.",
               color=MUTED).pack(pady=(3, 12))
         name = tk.StringVar(value="Instant app switch")
         picker = ttk.Combobox(w, values=tuple(LAYOUTS), state="readonly", textvariable=name)
@@ -547,6 +765,8 @@ class Editor:
             preview.configure(state="normal")
             preview.delete("1.0", "end")
             for _, btn, trigger, action in LAYOUTS[name.get()] or DEFAULT["rules"]:
+                if self.scope and btn.startswith("Key "):
+                    continue
                 title = next((k for k, v in PRESETS.items() if v == action), action)
                 preview.insert("end", f"{btn:<20} {trigger:<18} {title}\n")
             preview.configure(state="disabled")
@@ -557,22 +777,31 @@ class Editor:
                 if LAYOUTS[name.get()]:
                     config["rules"] = copy.deepcopy(LAYOUTS[name.get()])
                 try:
+                    if self.scope:
+                        config = mouse_only(config)
+                        if not config["rules"]:
+                            raise ValueError("Choose All mice for keyboard layouts.")
                     self.commit(config, 0)
                     w.destroy()
-                except OSError as exc:
+                except (ValueError, OSError) as exc:
                     messagebox.showerror("Could not apply layout", str(exc), parent=w)
 
         picker.bind("<<ComboboxSelected>>", show)
         show()
         button(w, "Replace & enable", choose, True).pack()
 
-    def templates(self):
-        w = dialog(self.root, "Browse templates")
+    def type_preset(self, event):
+        if event.char and event.char.isalnum() and not event.state & 12:
+            self.templates(event.char)
+            return "break"
+
+    def templates(self, initial=""):
+        w = dialog(self.root, "Search presets")
         label(w, f"Choose an action  •  {len(PRESETS)} templates", 14, bold=True).pack(anchor="w")
         label(w, "Search by name, key or action. Double-click a result to use it.",
               color=MUTED).pack(anchor="w", pady=(3, 10))
         category = tk.StringVar(value="All categories")
-        term = tk.StringVar()
+        term = tk.StringVar(value=initial)
         row = box(w)
         row.pack(fill="x")
         chooser = ttk.Combobox(row, textvariable=category,
@@ -598,11 +827,13 @@ class Editor:
         def show(*args):
             items.delete(0, "end")
             for name, value in GROUPS.get(category.get(), PRESETS).items():
-                if term.get().lower() in (name+" "+value).lower():
+                if matches(term.get(), name, value, keywords(value)):
                     items.insert("end", name)
             if items.size():
                 items.selection_set(0)
             preview()
+            if not items.size():
+                tip.configure(text="No presets match. Try another word or category.")
 
         def use(event=None):
             row = items.curselection()
@@ -613,11 +844,14 @@ class Editor:
         items.bind("<<ListboxSelect>>", preview)
         items.bind("<Double-Button-1>", use)
         search.bind("<Return>", use)
+        items.bind("<Return>", use)
+        w.bind("<Escape>", lambda e: w.destroy())
         term.trace_add("write", show)
         category.trace_add("write", show)
         button(w, "Use template", use, True).pack(pady=(12, 0))
         show()
         search.focus_set()
+        search.icursor("end")
 
     def recorder(self):
         self.request(None)
@@ -651,7 +885,8 @@ class Editor:
         path = filedialog.asksaveasfilename(defaultextension=".json", initialfile="mousechord.json")
         if path:
             try:
-                write_config(Path(path), self.config)
+                write_config(Path(path), self.config if self.scope else
+                             dict(self.shared, devices=self.profiles))
             except (OSError, ValueError) as exc:
                 messagebox.showerror("Could not export", str(exc))
 
@@ -673,7 +908,7 @@ class Editor:
                 try:
                     self.commit(data, 0 if data["rules"] else None)
                     w.destroy()
-                except OSError as exc:
+                except (ValueError, OSError) as exc:
                     messagebox.showerror("Could not save profile", str(exc), parent=w)
 
             button(w, "Replace bindings & enable", accept, True).pack()
@@ -765,10 +1000,10 @@ class Editor:
                 self.message.set(str(exc))
 
     def apply(self):
-        self.request(self.config)
+        self.request(dict(self.shared, devices=self.profiles))
 
     def pause(self):
-        self.request(None if self.active else self.config)
+        self.request(None if self.active else dict(self.shared, devices=self.profiles))
 
     def poll(self):
         if self.closed:
@@ -785,6 +1020,18 @@ class Editor:
         try:
             for _ in range(30):
                 state, message = self.service.status.get_nowait()
+                if state == "devices":
+                    self.device_list(message)
+                    continue
+                if state == "observed":
+                    self.observed(*message)
+                    continue
+                if state == "identified":
+                    if message in self.connected and not self.root.grab_current():
+                        self.switch_scope(message)
+                        if self.scope == message:
+                            self.message.set("Identified " + self.connected[message].caption)
+                    continue
                 self.message.set(message)
                 if state != "notice":
                     self.active = state == "active"
@@ -823,6 +1070,7 @@ def main():
         if not hidden and not desktop.show_existing():
             winio.user.MessageBoxW(None, "MouseChord is already running. Check the tray.", "MouseChord", 0)
         return
+    enable_dpi()
     root = tk.Tk()
     if check or hidden:
         root.withdraw()

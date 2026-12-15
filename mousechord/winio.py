@@ -7,6 +7,7 @@ import subprocess
 import threading
 import time
 
+from mousechord.devices import Router
 from mousechord.engine import Engine, MODS, PANIC, VK, WHEEL, keyboard_rules, shortcut
 
 user = C.WinDLL("user32", use_last_error=True)
@@ -161,6 +162,16 @@ def type_text(value):
     send(events)
 
 
+def forward(button, down, delta):
+    if button in WHEEL:
+        flag = 0x1000 if button in WHEEL[2:] else 0x800
+        send([Input(0, Data(mouse=Mouse(0, 0, delta, flag, 0, 0)))])
+        return
+    flag, data = {"Left": (2, 0), "Right": (8, 0), "Middle": (32, 0),
+                  "Back": (128, 1), "Forward": (128, 2)}[button]
+    send([Input(0, Data(mouse=Mouse(0, 0, data, flag if down else flag*2, 0, 0)))])
+
+
 def click(button):
     if button in WHEEL:
         flag = 0x1000 if button in WHEEL[2:] else 0x800
@@ -282,6 +293,9 @@ class Runtime:
         self.token = threading.Event()
         self.closing = threading.Event()
         self.engine = None
+        self.route = self.listener = None
+        self.identify_until = 0
+        self.last_seen = 0
         self.active = False
         self.registered = {}
         self.tid = 0
@@ -293,6 +307,48 @@ class Runtime:
         self.player = threading.Thread(target=self.worker, daemon=True)
         self.player.start()
         self.thread.start()
+
+    def identify(self):
+        self.identify_until = now() + 6000
+
+    def identified(self, key):
+        self.identify_until = 0
+        self.status.put(("identified", key))
+
+    def scan(self):
+        if self.tid:
+            post(self.tid, 0x8003, 0, 0)
+
+    def rebuild(self):
+        if self.route:
+            self.route.cancel(stop=True)
+        self.route = None
+        if not self.active or not self.listener or not self.listener.items:
+            return
+        config = self.engine.c
+        mice = list(self.listener.items.values())
+        # Keep the old single-mouse fast path unless native source info is needed.
+        if len(mice) > 1 or config.get("devices") or any(
+                r[1].split("+")[-1].startswith("Button") for r in config["rules"]):
+            self.route = Router(config, mice, self.enqueue, forward)
+
+    def raw_button(self, mouse, button, pressed, t):
+        if pressed and t-self.last_seen >= 80:
+            self.last_seen = t
+            self.status.put(("observed", (mouse.key, button)))
+        route = self.route
+        if not route or not self.active:
+            return
+        current = self.check_focus()
+        if button.startswith("Button"):
+            process = pid(current)
+            if not pressed or process != os.getpid():
+                app = executable(process) if route.apps else "*"
+                pos = route.position.get(mouse.handle, (0, 0))
+                route.engines[mouse.handle].event(button, pressed, t, *pos, app, mods())
+        elif button in route.intercept or route.waiting:
+            route.raw(mouse.handle, button, pressed, t)
+        self.schedule()
 
     def request(self, config):
         if not self.ready.wait(2) or not self.thread.is_alive():
@@ -335,6 +391,12 @@ class Runtime:
     def disable(self):
         self.active = False
         self.token.set()
+        if self.route:
+            old, self.route = self.route, None
+            try:
+                old.cancel(stop=True)
+            except RuntimeError as exc:
+                self.status.put(("notice", str(exc)))
         if self.engine:
             self.engine.cancel()
         for index in self.registered:
@@ -364,22 +426,25 @@ class Runtime:
                             if row[1].startswith("Key ") and shortcut(row[1][4:]) == pair)
                 raise RuntimeError(name + " is already reserved. Choose another shortcut.")
             self.registered[index] = action
-        if self.engine.profiles:
+        if self.engine.profiles or config.get("devices"):
             self.hook = install(14, self.callback, get_module(None), 0)
             if not self.hook:
                 raise C.WinError(C.get_last_error())
         self.active = True
+        self.rebuild()
         self.status.put(("active", "Listening. Ctrl + Alt + F8 pauses all bindings."))
 
     def check_focus(self):
         current = foreground()
         if self.context is not None and current != self.context:
             self.engine.cancel()
+            if getattr(self, "route", None):
+                self.route.cancel()
         self.context = current
         return current
 
     def schedule(self):
-        needed = self.engine.down or self.engine.pending
+        needed = self.route.busy() if self.route else self.engine.down or self.engine.pending
         if needed and not self.timer:
             self.timer = set_timer(None, 0, 15, None)
             if not self.timer:
@@ -404,9 +469,15 @@ class Runtime:
                                 current = self.check_focus()
                                 process = pid(current) if pressed else 0
                                 if not pressed or (process != os.getpid() and not keep_native(b, event.pt)):
-                                    app = executable(process) if process and e.profiles.keys() - {"*"} else "*"
-                                    blocked = e.event(b, pressed, now(), x, y, app,
-                                                      mods() if pressed else "")
+                                    scoped = self.route.apps if self.route else e.profiles.keys() - {"*"}
+                                    app = executable(process) if process and scoped else "*"
+                                    if self.route:
+                                        delta = C.c_short(event.data >> 16).value
+                                        blocked = self.route.hook(b, pressed, now(), x, y, app,
+                                                                  mods() if pressed else "", delta=delta)
+                                    else:
+                                        blocked = e.event(b, pressed, now(), x, y, app,
+                                                          mods() if pressed else "")
                                     self.schedule()
                                     if blocked:
                                         return 1
@@ -421,11 +492,22 @@ class Runtime:
         msg = W.MSG()
         self.tid = kernel.GetCurrentThreadId()
         user.PeekMessageW(C.byref(msg), None, 0, 0, 0)
+        try:
+            from mousechord.rawinput import Listener
+            self.listener = Listener(self)
+        except Exception as exc:
+            self.status.put(("notice", f"Using shared controls. Device discovery failed. {exc}"))
         self.ready.set()
         try:
             while not self.closing.is_set() and get_message(C.byref(msg), None, 0, 0) > 0:
                 try:
-                    if msg.message == 0x8001:
+                    if self.listener and msg.message == 0xff:
+                        self.listener.receive(msg)
+                    elif self.listener and msg.message in (0xfe, 0x8003):
+                        self.listener.scan()
+                    elif self.listener and msg.message == 0x8004:
+                        self.listener.complete()
+                    elif msg.message == 0x8001:
                         self.configure(self.commands.get_nowait())
                     elif msg.message == 0x8002:
                         self.disable()
@@ -436,12 +518,20 @@ class Runtime:
                             self.enqueue(self.registered[msg.wParam])
                     elif msg.message == 0x113 and self.active and msg.wParam == self.timer:
                         self.check_focus()
-                        self.engine.tick(now())
+                        if self.route:
+                            self.route.tick(now())
+                            if self.route.missed:
+                                self.route.missed = False
+                                self.status.put(("notice", "No matching device event. Passed input through."))
+                        else:
+                            self.engine.tick(now())
                         self.schedule()
                 except Exception as exc:
                     self.disable()
                     self.status.put(("error", str(exc)))
         finally:
             self.disable()
+            if self.listener:
+                self.listener.close()
             if not self.closing.is_set():
                 self.status.put(("error", "Input thread stopped. Restart MouseChord."))

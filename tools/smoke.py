@@ -8,6 +8,7 @@ from unittest.mock import patch
 from mousechord import winio
 from mousechord.engine import DEFAULT, Engine
 from mousechord.editor import Editor
+from mousechord.devices import describe
 from mousechord.recorder import record
 
 
@@ -51,6 +52,40 @@ def main():
             editor.choose_button("Back")
         root.update()
     assert not failures, failures
+    small = describe(1, "small", 2, False)
+    many = describe(2, "many", 14, True)
+    editor.device_list([small, many])
+    editor.switch_scope(small.key)
+    root.update()
+    assert set(device.points) == {"Left", "Right"}
+    editor.switch_scope(many.key)
+    editor.choose_button("Button14")
+    root.update()
+    assert device.page == 1 and device.target == "Button14"
+    editor.observed(many.key, "Button14")
+    assert "Button14" in device.seen
+    editor.filter.set("forward triple")
+    root.update()
+    assert len(editor.table.get_children()) == 1
+    editor.filter.set("")
+    editor.choose_button("Back")
+    editor.set("Button", "Forward")
+    editor.script("switch")
+    root.update()
+    assert "Review" in editor.save_button["text"]
+    with patch("mousechord.editor.write_config") as write, patch.object(editor, "resolve", return_value=True):
+        editor.save()
+        assert write.called
+        assert editor.config["rules"][0] == DEFAULT["rules"][0]
+        assert editor.config["rules"][2][-1] == "switch"
+        assert editor.shared["rules"][2][-1] == "keys browserforward"
+    editor.device_list([small])
+    assert editor.scope == many.key
+    editor.switch_scope("")
+    editor.device_list([])
+    root.update()
+    assert not failures, failures
+    print("Device editor, search and conflict replacement OK")
     editor.hide()
     root.update()
     assert root.state() != "withdrawn", "Missing tray must keep editor reachable"
@@ -94,10 +129,16 @@ def main():
                 config = dict(DEFAULT, rules=[["*", "Key ctrl+shift+f10", "Tap", "noop"],
                                               ["*", "Back", "Tap", "noop"]])
                 service.request(config)
-                state, message = service.status.get(timeout=5)
+                def next_state():
+                    while True:
+                        status = service.status.get(timeout=5)
+                        if status[0] in ("active", "paused", "error"):
+                            return status
+                state, message = next_state()
+                assert service.listener, "Raw Input listener missing"
                 assert state == "active", message
                 service.request(None)
-                assert service.status.get(timeout=5)[0] == "paused"
+                assert next_state()[0] == "paused"
                 assert not service.hook and not service.registered
                 print("Hook and hotkey lifecycle OK")
             finally:
